@@ -87,6 +87,13 @@ def test_invalid_json_returns_none():
 
 
 @respx.mock
+def test_non_object_json_returns_none():
+    respx.get(URL).mock(return_value=httpx.Response(200, json=[]))
+
+    assert RevenueCatClient("goog_live").fetch_entitlement("user-1") is None
+
+
+@respx.mock
 def test_timeout_returns_none():
     respx.get(URL).mock(side_effect=httpx.TimeoutException("timeout"))
 

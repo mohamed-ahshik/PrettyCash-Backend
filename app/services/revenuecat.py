@@ -82,10 +82,16 @@ class RevenueCatClient:
                 except ValueError:
                     return None
 
-                subscriber = payload.get("subscriber") or {}
-                entitlements = subscriber.get("entitlements") or {}
+                if not isinstance(payload, dict):
+                    return None
+                subscriber = payload.get("subscriber")
+                if not isinstance(subscriber, dict):
+                    return None
+                entitlements = subscriber.get("entitlements")
+                if not isinstance(entitlements, dict):
+                    return None
                 entitlement = entitlements.get(ENTITLEMENT_ID)
-                if not entitlement:
+                if not isinstance(entitlement, dict):
                     return RevenueCatEntitlement(False, None, False)
 
                 return RevenueCatEntitlement(
