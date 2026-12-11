@@ -79,11 +79,15 @@ def test_entitlement_payload_shape():
 
 
 async def test_entitlement_endpoint_returns_only_current_fields():
-    quota = SimpleNamespace(
-        entitlement=lambda user_id: Entitlement(
+    calls = []
+
+    def entitlement(user_id, sync=False):
+        calls.append((user_id, sync))
+        return Entitlement(
             is_pro=False, can_scan=False, block_reason="subscription_required"
         )
-    )
+
+    quota = SimpleNamespace(entitlement=entitlement)
     async with await _client(_settings(), FakeSupabase(), quota=quota) as client:
         response = await client.get("/api/v1/billing/entitlement")
     assert response.status_code == 200
@@ -94,6 +98,7 @@ async def test_entitlement_endpoint_returns_only_current_fields():
         "expiresAt": None,
         "willRenew": False,
     }
+    assert calls == [("test-user", True)]
 
 
 async def test_revenuecat_webhook_requires_secret():
@@ -179,7 +184,10 @@ async def test_revenuecat_webhook_event_mapping(event_type, expected):
     if expected is None:
         assert supabase.table_obj.updated is None
     else:
-        assert supabase.table_obj.updated == expected
+        updated = dict(supabase.table_obj.updated)
+        synced_at = updated.pop("pro_synced_at", None)
+        assert synced_at is not None
+        assert updated == expected
         assert supabase.table_obj.eq_value == ("user_id", "test-user")
 
 
@@ -189,7 +197,10 @@ async def test_revenuecat_webhook_stores_expiration_timestamp():
     async with await _client(_settings(), supabase) as client:
         response = await _post_webhook(client, "RENEWAL", expiration_ms)
     assert response.status_code == 204
-    assert supabase.table_obj.updated == {
+    updated = dict(supabase.table_obj.updated)
+    synced_at = updated.pop("pro_synced_at", None)
+    assert synced_at is not None
+    assert updated == {
         "is_pro": True,
         "pro_will_renew": True,
         "pro_expires_at": datetime.fromtimestamp(expiration_ms / 1000, tz=UTC).isoformat(),

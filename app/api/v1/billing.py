@@ -23,7 +23,7 @@ def _entitlement_payload(entitlement: Entitlement) -> dict[str, Any]:
 
 @router.get("/entitlement")
 async def entitlement(request: Request, user: Any = Depends(require_user)):
-    return _entitlement_payload(request.app.state.quota.entitlement(str(user.id)))
+    return _entitlement_payload(request.app.state.quota.entitlement(str(user.id), sync=True))
 
 
 @router.post("/revenuecat/webhook", status_code=204)
@@ -77,6 +77,8 @@ async def revenuecat_webhook(
         }
     else:
         return
+
+    patch["pro_synced_at"] = datetime.now(UTC).isoformat()
 
     request.app.state.supabase.table("profiles").update(patch).eq(
         "user_id", user_id
