@@ -152,10 +152,11 @@ class RevenueCatClient:
                     grace = entitlement.get("grace_period_expires_date")
                     expires_at = grace if isinstance(grace, str) else None
 
+                active = _is_active(entitlement)
                 return RevenueCatEntitlement(
-                    is_active=_is_active(entitlement),
+                    is_active=active,
                     expires_at=expires_at,
-                    will_renew=_will_renew(entitlement, subscriber),
+                    will_renew=active and _will_renew(entitlement, subscriber),
                 )
 
         return None
