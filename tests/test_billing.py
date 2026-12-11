@@ -1,3 +1,4 @@
+from datetime import UTC, datetime
 from types import SimpleNamespace
 
 import httpx
@@ -55,11 +56,14 @@ async def _client(settings, supabase, quota=None):
     return httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test")
 
 
-async def _post_webhook(client, event_type):
+async def _post_webhook(client, event_type, expiration_at_ms=None):
+    event = {"type": event_type, "app_user_id": "test-user"}
+    if expiration_at_ms is not None:
+        event["expiration_at_ms"] = expiration_at_ms
     return await client.post(
         "/api/v1/billing/revenuecat/webhook",
         headers={"Authorization": "Bearer secret"},
-        json={"event": {"type": event_type, "app_user_id": "test-user"}},
+        json={"event": event},
     )
 
 
@@ -69,6 +73,8 @@ def test_entitlement_payload_shape():
         "isPro": True,
         "canScan": True,
         "blockReason": None,
+        "expiresAt": None,
+        "willRenew": False,
     }
 
 
@@ -85,6 +91,8 @@ async def test_entitlement_endpoint_returns_only_current_fields():
         "isPro": False,
         "canScan": False,
         "blockReason": "subscription_required",
+        "expiresAt": None,
+        "willRenew": False,
     }
 
 
@@ -97,14 +105,70 @@ async def test_revenuecat_webhook_requires_secret():
 @pytest.mark.parametrize(
     ("event_type", "expected"),
     [
-        ("INITIAL_PURCHASE", {"is_pro": True, "pro_source": "revenuecat"}),
-        ("RENEWAL", {"is_pro": True, "pro_source": "revenuecat"}),
-        ("UNCANCELLATION", {"is_pro": True, "pro_source": "revenuecat"}),
-        ("PRODUCT_CHANGE", {"is_pro": True, "pro_source": "revenuecat"}),
-        ("EXPIRATION", {"is_pro": False, "pro_source": "revenuecat"}),
-        ("SUBSCRIPTION_PAUSED", {"is_pro": False, "pro_source": "revenuecat"}),
+        (
+            "INITIAL_PURCHASE",
+            {
+                "is_pro": True,
+                "pro_will_renew": True,
+                "pro_expires_at": None,
+                "pro_source": "revenuecat",
+            },
+        ),
+        (
+            "RENEWAL",
+            {
+                "is_pro": True,
+                "pro_will_renew": True,
+                "pro_expires_at": None,
+                "pro_source": "revenuecat",
+            },
+        ),
+        (
+            "UNCANCELLATION",
+            {
+                "is_pro": True,
+                "pro_will_renew": True,
+                "pro_expires_at": None,
+                "pro_source": "revenuecat",
+            },
+        ),
+        (
+            "PRODUCT_CHANGE",
+            {
+                "is_pro": True,
+                "pro_will_renew": True,
+                "pro_expires_at": None,
+                "pro_source": "revenuecat",
+            },
+        ),
+        (
+            "EXPIRATION",
+            {
+                "is_pro": False,
+                "pro_will_renew": False,
+                "pro_expires_at": None,
+                "pro_source": "revenuecat",
+            },
+        ),
+        (
+            "SUBSCRIPTION_PAUSED",
+            {
+                "is_pro": False,
+                "pro_will_renew": False,
+                "pro_expires_at": None,
+                "pro_source": "revenuecat",
+            },
+        ),
         ("BILLING_ISSUE", None),
-        ("CANCELLATION", None),
+        (
+            "CANCELLATION",
+            {
+                "is_pro": True,
+                "pro_will_renew": False,
+                "pro_expires_at": None,
+                "pro_source": "revenuecat",
+            },
+        ),
     ],
 )
 async def test_revenuecat_webhook_event_mapping(event_type, expected):
@@ -117,3 +181,17 @@ async def test_revenuecat_webhook_event_mapping(event_type, expected):
     else:
         assert supabase.table_obj.updated == expected
         assert supabase.table_obj.eq_value == ("user_id", "test-user")
+
+
+async def test_revenuecat_webhook_stores_expiration_timestamp():
+    supabase = FakeSupabase()
+    expiration_ms = 1799568000000
+    async with await _client(_settings(), supabase) as client:
+        response = await _post_webhook(client, "RENEWAL", expiration_ms)
+    assert response.status_code == 204
+    assert supabase.table_obj.updated == {
+        "is_pro": True,
+        "pro_will_renew": True,
+        "pro_expires_at": datetime.fromtimestamp(expiration_ms / 1000, tz=UTC).isoformat(),
+        "pro_source": "revenuecat",
+    }
