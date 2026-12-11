@@ -495,8 +495,14 @@ wrapper. Any fallback design must be a separate spec.
 - Budget: two attempts of 1.5 s with a 250 ms backoff (3 s total).
 - Called by `QuotaService.entitlement(..., sync=True)` only when `profiles.pro_synced_at` is null or
   older than `REVENUECAT_SYNC_TTL_SECONDS`.
-- Fail open: timeout, transport error, 5xx, or invalid JSON keeps the stored row. A 201 with an
-  empty entitlement or a 404 clears Pro.
+- Parsing: RevenueCat v1 entitlement objects carry `expires_date` and `product_identifier`, not
+  `is_active`/`will_renew`. Activity is derived from expiry/grace (or explicit fields when present);
+  renewal is derived from the matching subscription's `unsubscribe_detected_at` and
+  `billing_issues_detected_at`.
+- Fail open: timeout, transport error, 5xx, or invalid JSON keeps the stored row and backs off this
+  worker for the TTL. A 201 with an empty entitlement or a 404 clears Pro.
+- The write compares `pro_synced_at` with the value that was read, so a webhook that lands during
+  the RevenueCat request wins instead of being overwritten by stale data.
 - The RevenueCat webhook remains the primary writer. The scan path never calls RevenueCat.
 - Owner: `app/services/revenuecat.py`.
 

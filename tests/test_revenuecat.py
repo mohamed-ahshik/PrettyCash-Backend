@@ -87,6 +87,146 @@ def test_invalid_json_returns_none():
 
 
 @respx.mock
+def test_reads_the_real_v1_entitlement_shape():
+    respx.get(URL).mock(
+        return_value=httpx.Response(
+            200,
+            json={
+                "subscriber": {
+                    "entitlements": {
+                        "prettycash_pro": {
+                            "expires_date": "2099-01-10T00:00:00Z",
+                            "product_identifier": "prettycash_pro_monthly",
+                        }
+                    },
+                    "subscriptions": {
+                        "prettycash_pro_monthly": {
+                            "expires_date": "2099-01-10T00:00:00Z",
+                            "unsubscribe_detected_at": None,
+                            "billing_issues_detected_at": None,
+                        }
+                    },
+                }
+            },
+        )
+    )
+
+    assert RevenueCatClient("goog_live").fetch_entitlement("user-1") == RevenueCatEntitlement(
+        True, "2099-01-10T00:00:00Z", True
+    )
+
+
+@respx.mock
+def test_expired_entitlement_is_not_pro():
+    respx.get(URL).mock(
+        return_value=httpx.Response(
+            200,
+            json={
+                "subscriber": {
+                    "entitlements": {
+                        "prettycash_pro": {
+                            "expires_date": "2000-01-10T00:00:00Z",
+                            "product_identifier": "prettycash_pro_monthly",
+                        }
+                    },
+                    "subscriptions": {
+                        "prettycash_pro_monthly": {
+                            "expires_date": "2000-01-10T00:00:00Z",
+                            "unsubscribe_detected_at": "2000-01-09T00:00:00Z",
+                        }
+                    },
+                }
+            },
+        )
+    )
+
+    result = RevenueCatClient("goog_live").fetch_entitlement("user-1")
+
+    assert result is not None
+    assert result.is_active is False
+    assert result.will_renew is False
+
+
+@respx.mock
+def test_grace_period_keeps_pro_active():
+    respx.get(URL).mock(
+        return_value=httpx.Response(
+            200,
+            json={
+                "subscriber": {
+                    "entitlements": {
+                        "prettycash_pro": {
+                            "expires_date": "2000-01-10T00:00:00Z",
+                            "grace_period_expires_date": "2099-01-10T00:00:00Z",
+                            "product_identifier": "prettycash_pro_monthly",
+                        }
+                    },
+                    "subscriptions": {
+                        "prettycash_pro_monthly": {
+                            "expires_date": "2000-01-10T00:00:00Z",
+                            "billing_issues_detected_at": "2000-01-09T00:00:00Z",
+                        }
+                    },
+                }
+            },
+        )
+    )
+
+    result = RevenueCatClient("goog_live").fetch_entitlement("user-1")
+
+    assert result is not None
+    assert result.is_active is True
+    assert result.will_renew is False
+
+
+@respx.mock
+def test_unsubscribe_clears_will_renew():
+    respx.get(URL).mock(
+        return_value=httpx.Response(
+            200,
+            json={
+                "subscriber": {
+                    "entitlements": {
+                        "prettycash_pro": {
+                            "expires_date": "2099-01-10T00:00:00Z",
+                            "product_identifier": "prettycash_pro_monthly",
+                        }
+                    },
+                    "subscriptions": {
+                        "prettycash_pro_monthly": {
+                            "expires_date": "2099-01-10T00:00:00Z",
+                            "unsubscribe_detected_at": "2026-12-11T00:00:00Z",
+                        }
+                    },
+                }
+            },
+        )
+    )
+
+    result = RevenueCatClient("goog_live").fetch_entitlement("user-1")
+
+    assert result is not None
+    assert result.is_active is True
+    assert result.will_renew is False
+
+
+@respx.mock
+def test_missing_subscriber_clears_pro():
+    respx.get(URL).mock(return_value=httpx.Response(200, json={}))
+
+    assert RevenueCatClient("goog_live").fetch_entitlement("user-1") == RevenueCatEntitlement(
+        False, None, False
+    )
+
+
+@respx.mock
+def test_nested_non_object_payload_returns_none():
+    respx.get(URL).mock(return_value=httpx.Response(200, json={"subscriber": []}))
+
+    assert RevenueCatClient("goog_live").fetch_entitlement("user-1") is None
+
+
+@respx.mock
 def test_non_object_json_returns_none():
     respx.get(URL).mock(return_value=httpx.Response(200, json=[]))
 

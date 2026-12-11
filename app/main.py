@@ -49,11 +49,16 @@ def create_app(
     app.state.rate_limiter = RedisRateLimiter(redis_client, settings.rate_limit_per_minute)
     app.state.job_store = job_store
     app.state.supabase = supabase_client
-    revenuecat = (
-        RevenueCatClient(settings.revenuecat_api_key, settings.revenuecat_timeout_seconds)
-        if settings.revenuecat_api_key.startswith("goog_")
-        else None
-    )
+    revenuecat_key = settings.revenuecat_api_key.strip()
+    revenuecat = None
+    if revenuecat_key.startswith("goog_"):
+        revenuecat = RevenueCatClient(
+            revenuecat_key, settings.revenuecat_timeout_seconds
+        )
+    elif revenuecat_key:
+        logging.getLogger(__name__).warning(
+            "RevenueCat sync disabled: REVENUECAT_API_KEY is not a Play goog_ key"
+        )
     app.state.quota = QuotaService(
         supabase_client, revenuecat, settings.revenuecat_sync_ttl_seconds
     )

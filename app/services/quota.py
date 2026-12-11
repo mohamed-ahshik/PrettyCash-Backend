@@ -1,9 +1,12 @@
+import logging
 from dataclasses import dataclass, replace
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 
 from app.core.errors import SubscriptionRequiredError
 from app.services.revenuecat import RevenueCatClient
 from supabase import Client
+
+logger = logging.getLogger(__name__)
 
 
 @dataclass(frozen=True)
@@ -48,7 +51,9 @@ def _should_sync(profile: dict, ttl_seconds: int, now: datetime) -> bool:
     synced_at = _parse_timestamp(profile.get("pro_synced_at"))
     if synced_at is None:
         return True
-    return (now - synced_at).total_seconds() >= ttl_seconds
+    delta = (now - synced_at).total_seconds()
+    # A future timestamp is a clock/host anomaly, not a fresh sync.
+    return delta < 0 or delta >= ttl_seconds
 
 
 class QuotaService:
@@ -61,18 +66,24 @@ class QuotaService:
         self._client = client
         self._revenuecat = revenuecat
         self._ttl_seconds = ttl_seconds
+        self._retry_after: datetime | None = None
 
     def _sync(self, user_id: str, profile: dict) -> dict | None:
         if self._revenuecat is None or not self._revenuecat.enabled:
             return None
 
         now = datetime.now(UTC)
+        if self._retry_after is not None and now < self._retry_after:
+            return None
         if not _should_sync(profile, self._ttl_seconds, now):
             return None
 
         result = self._revenuecat.fetch_entitlement(user_id)
         if result is None:
+            # Do not retry RevenueCat on every request during an outage.
+            self._retry_after = now + timedelta(seconds=self._ttl_seconds)
             return None
+        self._retry_after = None
 
         patch = {
             "is_pro": result.is_active,
@@ -81,7 +92,21 @@ class QuotaService:
             "pro_source": "revenuecat",
             "pro_synced_at": now.isoformat(),
         }
-        self._client.table("profiles").update(patch).eq("user_id", user_id).execute()
+        query = self._client.table("profiles").update(patch).eq("user_id", user_id)
+        synced_at = profile.get("pro_synced_at")
+        if synced_at is None:
+            query = query.is_("pro_synced_at", "null")
+        else:
+            query = query.eq("pro_synced_at", synced_at)
+        try:
+            response = query.execute()
+        except Exception:
+            logger.exception("Failed to persist RevenueCat entitlement")
+            return None
+
+        if not getattr(response, "data", None):
+            # A webhook wrote a newer row while RevenueCat was in flight.
+            return _profile(self._client, user_id) or {}
         return {**profile, **patch}
 
     def entitlement(self, user_id: str, sync: bool = False) -> Entitlement:

@@ -9,6 +9,7 @@ from __future__ import annotations
 import logging
 import time
 from dataclasses import dataclass
+from datetime import UTC, datetime
 
 import httpx
 
@@ -18,6 +19,52 @@ API_HOST = "https://api.revenuecat.com"
 ENTITLEMENT_ID = "prettycash_pro"
 ATTEMPTS = 2
 BACKOFF_SECONDS = 0.25
+
+
+def _parse_date(value: object) -> datetime | None:
+    if not isinstance(value, str) or not value:
+        return None
+    try:
+        parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    if parsed.tzinfo is None:
+        parsed = parsed.replace(tzinfo=UTC)
+    return parsed
+
+
+def _is_active(entitlement: dict) -> bool:
+    explicit = entitlement.get("is_active")
+    if isinstance(explicit, bool):
+        return explicit
+
+    expires = _parse_date(entitlement.get("expires_date"))
+    grace = _parse_date(entitlement.get("grace_period_expires_date"))
+    if expires is None and grace is None:
+        # A lifetime entitlement has a product but no expiry.
+        return bool(entitlement.get("product_identifier"))
+
+    now = datetime.now(UTC)
+    return any(value is not None and value > now for value in (expires, grace))
+
+
+def _will_renew(entitlement: dict, subscriber: dict) -> bool:
+    explicit = entitlement.get("will_renew")
+    if isinstance(explicit, bool):
+        return explicit
+
+    product_id = entitlement.get("product_identifier")
+    subscriptions = subscriber.get("subscriptions")
+    if not product_id or not isinstance(subscriptions, dict):
+        return False
+    subscription = subscriptions.get(product_id)
+    if not isinstance(subscription, dict):
+        return False
+    if subscription.get("unsubscribe_detected_at"):
+        return False
+    if subscription.get("billing_issues_detected_at"):
+        return False
+    return subscription.get("expires_date") is not None
 
 
 @dataclass(frozen=True)
@@ -56,7 +103,7 @@ class RevenueCatClient:
             for attempt in range(ATTEMPTS):
                 try:
                     response = client.get(url, headers=headers)
-                except (httpx.TimeoutException, httpx.TransportError) as exc:
+                except httpx.HTTPError as exc:
                     logger.warning("RevenueCat request failed: %s", type(exc).__name__)
                     if attempt + 1 < ATTEMPTS:
                         time.sleep(BACKOFF_SECONDS)
@@ -85,19 +132,30 @@ class RevenueCatClient:
                 if not isinstance(payload, dict):
                     return None
                 subscriber = payload.get("subscriber")
+                if subscriber is None:
+                    return RevenueCatEntitlement(False, None, False)
                 if not isinstance(subscriber, dict):
                     return None
                 entitlements = subscriber.get("entitlements")
+                if entitlements is None:
+                    return RevenueCatEntitlement(False, None, False)
                 if not isinstance(entitlements, dict):
                     return None
                 entitlement = entitlements.get(ENTITLEMENT_ID)
-                if not isinstance(entitlement, dict):
+                if entitlement is None:
                     return RevenueCatEntitlement(False, None, False)
+                if not isinstance(entitlement, dict):
+                    return None
+
+                expires_at = entitlement.get("expires_date")
+                if not isinstance(expires_at, str):
+                    grace = entitlement.get("grace_period_expires_date")
+                    expires_at = grace if isinstance(grace, str) else None
 
                 return RevenueCatEntitlement(
-                    is_active=bool(entitlement.get("is_active")),
-                    expires_at=entitlement.get("expires_date"),
-                    will_renew=bool(entitlement.get("will_renew")),
+                    is_active=_is_active(entitlement),
+                    expires_at=expires_at,
+                    will_renew=_will_renew(entitlement, subscriber),
                 )
 
         return None

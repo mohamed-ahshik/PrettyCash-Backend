@@ -11,23 +11,35 @@ from app.services.revenuecat import RevenueCatEntitlement
 class FakeQuery:
     def __init__(self, client):
         self.client = client
+        self.mode = "select"
 
     def select(self, columns):
         self.client.selected = columns
+        self.mode = "select"
         return self
 
     def update(self, patch):
         self.client.updated = patch
+        self.mode = "update"
         return self
 
     def eq(self, key, value):
         self.client.eq_value = (key, value)
         return self
 
+    def is_(self, key, value):
+        self.client.is_value = (key, value)
+        return self
+
     def limit(self, count):
         return self
 
     def execute(self):
+        if self.mode == "update":
+            data = self.client.update_data
+            return SimpleNamespace(
+                data=[self.client.updated] if data is None else data
+            )
         return SimpleNamespace(data=self.client.data)
 
 
@@ -37,7 +49,9 @@ class FakeSupabase:
         self.tables = []
         self.updated = None
         self.eq_value = None
+        self.is_value = None
         self.selected = None
+        self.update_data = None
 
     def table(self, name):
         assert name == "profiles"
@@ -135,6 +149,7 @@ def test_stale_profile_syncs_from_revenuecat():
     assert client.updated["pro_source"] == "revenuecat"
     assert client.updated["pro_synced_at"] is not None
     assert client.eq_value == ("user_id", "test-user")
+    assert client.is_value == ("pro_synced_at", "null")
 
 
 def test_fresh_profile_skips_revenuecat():
@@ -161,6 +176,75 @@ def test_revenuecat_failure_keeps_stored_row():
 
     assert result.is_pro is True
     assert client.updated is None
+
+
+def test_revenuecat_failure_backs_off_for_the_ttl():
+    client = FakeSupabase([{"is_pro": True, "pro_synced_at": None}])
+    revenuecat = FakeRevenueCat(None)
+    service = QuotaService(client, revenuecat, ttl_seconds=300)
+
+    service.entitlement("test-user", sync=True)
+    service.entitlement("test-user", sync=True)
+
+    assert revenuecat.calls == ["test-user"]
+    assert client.updated is None
+
+
+class ConflictingClient:
+    def __init__(self):
+        self.mode = "select"
+        self.selects = 0
+
+    def table(self, name):
+        assert name == "profiles"
+        return self
+
+    def select(self, columns):
+        self.mode = "select"
+        return self
+
+    def update(self, patch):
+        self.mode = "update"
+        return self
+
+    def eq(self, key, value):
+        return self
+
+    def is_(self, key, value):
+        return self
+
+    def limit(self, count):
+        return self
+
+    def execute(self):
+        if self.mode == "update":
+            return SimpleNamespace(data=[])
+        self.selects += 1
+        if self.selects == 1:
+            return SimpleNamespace(data=[{"is_pro": False, "pro_synced_at": None}])
+        return SimpleNamespace(
+            data=[
+                {
+                    "is_pro": True,
+                    "pro_expires_at": "2099-01-10T00:00:00+00:00",
+                    "pro_will_renew": True,
+                    "pro_synced_at": "2026-12-12T00:00:00+00:00",
+                }
+            ]
+        )
+
+
+def test_webhook_write_wins_over_an_inflight_sync():
+    client = ConflictingClient()
+    revenuecat = FakeRevenueCat(RevenueCatEntitlement(False, None, False))
+
+    result = QuotaService(client, revenuecat, ttl_seconds=300).entitlement(
+        "test-user", sync=True
+    )
+
+    assert result.is_pro is True
+    assert result.pro_will_renew is True
+    assert result.pro_expires_at == "2099-01-10T00:00:00+00:00"
 
 
 def test_missing_entitlement_clears_pro():
