@@ -1,4 +1,5 @@
 import secrets
+from datetime import UTC, datetime
 from typing import Any
 
 from fastapi import APIRouter, Depends, Header, Request
@@ -15,6 +16,8 @@ def _entitlement_payload(entitlement: Entitlement) -> dict[str, Any]:
         "isPro": entitlement.is_pro,
         "canScan": entitlement.can_scan,
         "blockReason": entitlement.block_reason,
+        "expiresAt": entitlement.pro_expires_at,
+        "willRenew": entitlement.pro_will_renew,
     }
 
 
@@ -43,10 +46,38 @@ async def revenuecat_webhook(
 
     active_events = {"INITIAL_PURCHASE", "RENEWAL", "UNCANCELLATION", "PRODUCT_CHANGE"}
     inactive_events = {"EXPIRATION", "SUBSCRIPTION_PAUSED"}
-    if event_type not in active_events | inactive_events:
+
+    expiration_ms = event.get("expiration_at_ms")
+    expires_at = (
+        datetime.fromtimestamp(expiration_ms / 1000, tz=UTC).isoformat()
+        if isinstance(expiration_ms, (int, float))
+        else None
+    )
+
+    if event_type in active_events:
+        patch = {
+            "is_pro": True,
+            "pro_will_renew": True,
+            "pro_expires_at": expires_at,
+            "pro_source": "revenuecat",
+        }
+    elif event_type == "CANCELLATION":
+        patch = {
+            "is_pro": True,
+            "pro_will_renew": False,
+            "pro_expires_at": expires_at,
+            "pro_source": "revenuecat",
+        }
+    elif event_type in inactive_events:
+        patch = {
+            "is_pro": False,
+            "pro_will_renew": False,
+            "pro_expires_at": expires_at,
+            "pro_source": "revenuecat",
+        }
+    else:
         return
 
-    is_pro = event_type in active_events
-    request.app.state.supabase.table("profiles").update(
-        {"is_pro": is_pro, "pro_source": "revenuecat"}
-    ).eq("user_id", user_id).execute()
+    request.app.state.supabase.table("profiles").update(patch).eq(
+        "user_id", user_id
+    ).execute()

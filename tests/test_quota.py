@@ -56,6 +56,23 @@ def test_missing_profile_is_blocked():
     assert result.block_reason == "subscription_required"
 
 
+def test_entitlement_includes_profile_expiry():
+    client = FakeSupabase(
+        [
+            {
+                "is_pro": True,
+                "pro_expires_at": "2027-01-10T00:00:00+00:00",
+                "pro_will_renew": True,
+            }
+        ]
+    )
+
+    result = QuotaService(client).entitlement("test-user")
+
+    assert result.pro_expires_at == "2027-01-10T00:00:00+00:00"
+    assert result.pro_will_renew is True
+
+
 def test_consume_scan_for_pro_returns_entitlement_without_scan_usage():
     client = FakeSupabase([{"is_pro": True}])
     result = QuotaService(client).consume_scan("test-user")
