@@ -24,6 +24,8 @@ note and from the section MOC below.
 - `03-queues-and-workers/` — [[QUEUES-AND-WORKERS]] — Redis queues, worker topology, job lifecycle,
   and storage changes.
 - `04-web-content/` — [[WEB-CONTENT]] — public, non-API pages served by the backend.
+- `05-subscriptions/` — [[SUBSCRIPTIONS]] — RevenueCat entitlement source, webhook, and lazy
+  entitlement sync.
 
 ## Related
 
