@@ -10,7 +10,7 @@
 
 **Spec:** `docs/specs/05-subscriptions/2026-12-12-revenuecat-entitlement-sync-design.md`
 
-**Implementation status:** Plan created 2026-12-12. Implementation not started.
+**Implementation status:** Implemented in code 2026-12-12. Migration `0006`, the `goog_` key, and the manual Pro-row cleanup remain rollout steps.
 
 ## Global Constraints
 

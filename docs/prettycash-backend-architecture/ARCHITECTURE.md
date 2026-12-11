@@ -411,6 +411,20 @@ local migration directory. `0002_add_classifier_columns.sql` was applied directl
 `supabase db query` after the columns were missing; reconcile the history with `supabase db pull`
 or `supabase migration repair` before relying on `supabase db push`.
 
+### 9.4 Supabase: `profiles` (subscriptions)
+
+| Column | Type | Notes |
+|---|---|---|
+| `user_id` | uuid | Primary key, references `auth.users` |
+| `is_pro` | boolean | Current entitlement, written by the webhook and the sync |
+| `pro_source` | text | `revenuecat` for a store-backed entitlement |
+| `pro_expires_at` | timestamptz | Entitlement expiry |
+| `pro_will_renew` | boolean | Renewal state from the latest store event or sync |
+| `pro_synced_at` | timestamptz | Last successful entitlement sync (migration `0006`) |
+
+`profiles.is_pro` is a cache of RevenueCat, not an independent grant. The scan path reads only this
+row; it never calls RevenueCat.
+
 ---
 
 ## 10. AI Provider Integrations
@@ -473,6 +487,19 @@ wrapper. Any fallback design must be a separate spec.
 - The frontend synthetic `$ai_generation` event was removed.
 - Owner: `app/services/analytics.py`; instrumented in both workers/provider clients.
 
+### 10.6 RevenueCat entitlement read
+
+- Transport: `httpx`, `GET https://api.revenuecat.com/v1/subscribers/{app_user_id}`,
+  `X-Platform: android`.
+- Authentication: the public Google Play SDK key (`goog_...`). The secret key is never used.
+- Budget: two attempts of 1.5 s with a 250 ms backoff (3 s total).
+- Called by `QuotaService.entitlement(..., sync=True)` only when `profiles.pro_synced_at` is null or
+  older than `REVENUECAT_SYNC_TTL_SECONDS`.
+- Fail open: timeout, transport error, 5xx, or invalid JSON keeps the stored row. A 201 with an
+  empty entitlement or a 404 clears Pro.
+- The RevenueCat webhook remains the primary writer. The scan path never calls RevenueCat.
+- Owner: `app/services/revenuecat.py`.
+
 ---
 
 ## 11. Configuration
@@ -498,11 +525,15 @@ wrapper. Any fallback design must be a separate spec.
 | `POSTHOG_PROJECT_API_KEY` | empty | No | PostHog server key |
 | `POSTHOG_HOST` | `https://us.i.posthog.com` | No | PostHog host |
 | `ENVIRONMENT` | `development` | No | PostHog event property |
+| `REVENUECAT_API_KEY` | empty | No (sync disabled) | RevenueCat read; must start with `goog_` |
+| `REVENUECAT_SYNC_TTL_SECONDS` | `300` | No | Stale-entitlement threshold |
+| `REVENUECAT_TIMEOUT_SECONDS` | `3.0` | No | RevenueCat total budget |
 
 > `OPENROUTER_JEV_API_KEY`, `OPENROUTER_JEV_MODEL`, `RECEIPT_CLASSIFIER_THRESHOLD`,
-> `OPENROUTER_TIMEOUT_SECONDS`, `RECEIPT_CATEGORY_CONFIDENCE_THRESHOLD`, and the PostHog settings
-> are implemented in `app/core/config.py`. PostHog is disabled unless `POSTHOG_ENABLED=true` and a
-> project API key are present.
+> `OPENROUTER_TIMEOUT_SECONDS`, `RECEIPT_CATEGORY_CONFIDENCE_THRESHOLD`, the PostHog settings, and
+> the RevenueCat sync settings are implemented in `app/core/config.py`. PostHog is disabled unless
+> `POSTHOG_ENABLED=true` and a project API key are present. Entitlement sync is disabled unless
+> `REVENUECAT_API_KEY` starts with `goog_`.
 
 Rules:
 
@@ -648,7 +679,7 @@ they do not have separate spec folders yet.
 | `docs/specs/02-ai-providers/2026-10-24-auto-categorization-design.md` | Spec | Implemented | Gemini category selection, queue fields, confidence threshold |
 | `docs/specs/02-ai-providers/2026-10-31-posthog-llm-observability-design.md` | Spec | Implemented (job-only attribution) | `$ai_generation` events, usage/cost, latency, failure isolation |
 | `docs/specs/04-web-content/2026-11-15-privacy-policy-page-design.md` | Spec | In progress | Public `GET /privacy` HTML page and plain-text `GET /` placeholder |
-| `docs/specs/05-subscriptions/2026-12-12-revenuecat-entitlement-sync-design.md` | Spec | Proposed | Lazy RevenueCat entitlement sync and `profiles.pro_synced_at` |
+| `docs/specs/05-subscriptions/2026-12-12-revenuecat-entitlement-sync-design.md` | Spec | Implemented | Lazy RevenueCat entitlement sync and `profiles.pro_synced_at` |
 | `docs/plans/01-api/2026-09-13-prettycash-backend-receipt-analysis.md` | Plan | Implemented | Initial API + Gemini extraction |
 | `docs/plans/01-api/2026-10-24-receipt-analysis-idempotency.md` | Plan | Implemented | `Idempotency-Key`, `request_id`, duplicate-job reuse |
 | `docs/plans/03-queues-and-workers/2026-09-13-prettycash-backend-redis-queue.md` | Plan | Implemented | Async queue + Supabase job store |
@@ -657,6 +688,7 @@ they do not have separate spec folders yet.
 | `docs/plans/02-ai-providers/2026-10-24-auto-categorization.md` | Plan | Implemented | Gemini category selection, queue fields, confidence threshold |
 | `docs/plans/02-ai-providers/2026-10-31-posthog-llm-observability.md` | Plan | Implemented | `$ai_generation` events, usage/cost, latency, failure isolation |
 | `docs/plans/04-web-content/2026-11-16-privacy-policy-page.md` | Plan | In progress | Public `GET /privacy` HTML page and plain-text `GET /` placeholder |
+| `docs/plans/05-subscriptions/2026-12-12-revenuecat-entitlement-sync.md` | Plan | Implemented | Lazy RevenueCat entitlement sync and `profiles.pro_synced_at` |
 
 The frontend synthetic `$ai_generation` event was removed as part of the PostHog observability
 implementation. The frontend auto-categorization spec in the sibling repo is implemented; on-device
@@ -684,5 +716,6 @@ manual checks are outstanding:
 | 2026-10-31 | Implemented PostHog `$ai_generation` observability for Gemini/Jev with job-only attribution; removed frontend synthetic event | `2026-10-31-posthog-llm-observability-design.md` |
 | 2026-11-16 | Added public `GET /privacy` serving the static privacy policy from the API image | `2026-11-15-privacy-policy-page-design.md` |
 | 2026-11-16 | Added plain-text `GET /` placeholder so the bare domain no longer returns the JSON 404 envelope | `2026-11-15-privacy-policy-page-design.md` |
+| 2026-12-12 | Implemented lazy RevenueCat entitlement sync on `GET /billing/entitlement`: `profiles.pro_synced_at`, 300 s TTL, 3 s budget, fail-open; webhook resets the TTL | `2026-12-12-revenuecat-entitlement-sync-design.md` |
 
 Append a new row for every implemented architectural change. Do not rewrite history.

@@ -1,7 +1,7 @@
 ---
 title: "RevenueCat Entitlement Sync"
 type: spec
-status: proposed
+status: implemented
 date: 2026-12-12
 section: subscriptions
 tags:
@@ -14,8 +14,8 @@ tags:
 # PrettyCash Backend — RevenueCat Entitlement Sync (Design)
 
 **Date:** 2026-12-12
-**Status:** Proposed
-**Implementation status:** Not implemented. Spec only. This PR does not change code, migrations, configuration, or deployment.
+**Status:** Implemented
+**Implementation status:** Implemented in code 2026-12-12. Migration `0006`, the `goog_` key, and the manual Pro-row cleanup are part of the rollout, not this PR.
 
 ---
 
