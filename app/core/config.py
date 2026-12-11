@@ -16,6 +16,9 @@ class Settings(BaseSettings):
     receipt_classifier_threshold: float = Field(default=0.3, ge=0.0, le=1.0)
     receipt_category_confidence_threshold: float = Field(default=0.7, ge=0.0, le=1.0)
     revenuecat_webhook_auth_token: str = ""
+    revenuecat_api_key: str = ""
+    revenuecat_sync_ttl_seconds: int = Field(default=300, gt=0)
+    revenuecat_timeout_seconds: float = Field(default=3.0, gt=0.0)
     openrouter_timeout_seconds: float = Field(default=5.0, gt=0.0)
     posthog_enabled: bool = False
     posthog_project_api_key: str = ""
