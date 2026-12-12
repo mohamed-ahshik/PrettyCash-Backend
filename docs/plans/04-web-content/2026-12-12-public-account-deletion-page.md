@@ -1,7 +1,7 @@
 ---
 title: "Public Account Deletion Web Flow Implementation Plan"
 type: plan
-status: draft
+status: in-progress
 date: 2026-12-12
 section: web-content
 tags:

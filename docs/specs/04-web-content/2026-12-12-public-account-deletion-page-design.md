@@ -1,7 +1,7 @@
 ---
 title: "Public Account Deletion Web Flow"
 type: spec
-status: draft
+status: in-progress
 date: 2026-12-12
 section: web-content
 tags:
@@ -17,7 +17,8 @@ tags:
 # PrettyCash — Public Account Deletion Web Flow (Design)
 
 **Date:** 2026-12-12
-**Status:** Draft — awaiting owner approval
+**Status:** In progress — owner approved 2026-12-12; Milestone 1 implemented, Milestone 2 gated by
+`ACCOUNT_DELETION_WEB_ENABLED`.
 
 ---
 

@@ -23,11 +23,13 @@ This section owns public, non-API pages served by the backend.
   self-contained HTML policy from the API image. In progress.
 - [[2026-12-12-public-account-deletion-page-design|Public Account Deletion Web Flow]] — public
   `GET /delete-account`, real Supabase magic-link email, immediate `delete-now`; Milestone 1 is the
-  no-deletion verification harness. Draft.
+  no-deletion verification harness. In progress.
 
 ## Plans
 
 - [[2026-11-16-privacy-policy-page|Privacy Policy Page implementation]] — in progress.
+- [[2026-12-12-public-account-deletion-page|Public Account Deletion Web Flow implementation]] —
+  in progress.
 
 ## Related sections
 

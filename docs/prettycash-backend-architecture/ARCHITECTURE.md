@@ -191,6 +191,7 @@ app/
 ├── main.py                         # App factory, state wiring, exception handlers
 ├── api/
 │   ├── deps.py                     # Bearer auth + Redis rate limit
+│   ├── pages.py                    # public /, /privacy, /delete-account
 │   └── v1/
 │       ├── router.py               # /api/v1 prefix
 │       ├── receipt.py              # health, analyze-receipt, jobs
@@ -214,6 +215,7 @@ app/
 ├── store/
 │   ├── base.py                     # JobStatus + JobStore protocol
 │   └── supabase.py                 # SupabaseJobStore
+├── static/                         # privacy.html, delete-account.html, page assets
 └── workers/
     ├── worker.py                   # Gemini extraction worker
     └── classifier.py               # Jev classifier worker
@@ -327,6 +329,8 @@ Returns the current Supabase row mapped to:
 | `GET /api/v1/jobs/{job_id}` | Bearer `VISION_API_KEY` | Return job status/result/error; `404` if unknown |
 | `GET /` | No | Plain-text `PrettyCash` placeholder (not in OpenAPI) |
 | `GET /privacy` | No | Static HTML privacy policy (outside `/api/v1`; not in OpenAPI) |
+| `GET /delete-account` | No | Public HTML account deletion page; `Cache-Control: no-store`; not in OpenAPI |
+| `GET /delete-account/assets/*` | No | Public fonts, logo, CSS, JS, and vendored Supabase JS |
 
 `POST /api/v1/analyze-receipt` also accepts optional `autoCategorize` and `categories`:
 
@@ -378,6 +382,7 @@ Current columns:
 | `created_at` | timestamptz | Default now |
 | `updated_at` | timestamptz | Trigger-maintained |
 | `request_id` | text | Client `Idempotency-Key`; unique when present (migration `0003`) |
+| `user_id` | uuid | References `auth.users`; `ON DELETE CASCADE` from migration `0007`; indexed |
 
 Classifier columns (applied):
 
@@ -518,6 +523,8 @@ wrapper. Any fallback design must be a separate spec.
 | `REDIS_URL` | none | Yes | Queue/rate limit |
 | `SUPABASE_URL` | none | Yes | Job store |
 | `SUPABASE_SERVICE_ROLE_KEY` | none | Yes | Job store |
+| `SUPABASE_ANON_KEY` | empty | No (page disabled if empty) | Browser Supabase Auth/Edge Function client |
+| `ACCOUNT_DELETION_WEB_ENABLED` | `false` | No | Enables the final immediate delete action |
 | `RATE_LIMIT_PER_MINUTE` | `30` | No | Rate limit |
 | `MAX_IMAGE_BYTES` | `10485760` | No | Image validation |
 | `MAX_IMAGE_DIMENSION` | `1600` | No | Image downscale |
@@ -556,7 +563,8 @@ Rules:
 - The `classifier` service uses the same image and consumes `receipt:classify`.
 - Supabase is external.
 - The API health endpoint is `GET /api/v1/health`.
-- The API image also serves `GET /privacy` from `app/static/privacy.html`; `GET /` returns the
+- The API image also serves `GET /privacy` from `app/static/privacy.html` and `GET /delete-account`
+  plus `/delete-account/assets/*` from `app/static/delete-account.html`. `GET /` returns the
   plain-text placeholder `PrettyCash`. Cloudflare routes `prettycash.app` to port 8000;
   `api.prettycash.app` stays routed to the same service until the mobile app ships the new base URL.
 - The Docker image installs runtime dependencies with `uv sync --frozen --no-dev`.
@@ -597,6 +605,13 @@ call real Redis/Supabase/providers.
 - `.env` is gitignored.
 - `.env.example` now contains placeholders only. Any keys previously committed to git history must
   still be rotated; history is not erased by replacing the file.
+- The public deletion page uses PKCE magic links, `shouldCreateUser=false`, an MFA guard, and
+  approval before the final action. It never renders the service-role key, uses `no-store` and a
+  strict CSP, and does not delete on a GET.
+- The external `delete-account` Edge Function CORS must be restricted to the production and local
+  web origins before the page's final delete action is enabled.
+- Workers skip a queued job when its `receipt_jobs` row no longer exists, so a purge cannot be
+  followed by provider calls or analytics for that job.
 
 ---
 
@@ -642,6 +657,9 @@ changes with the spec, not after the fact.
 | Frontend auto-categorization on-device verification is pending | Automated frontend/backend coverage passes | Run the sibling spec §11.2 checklist |
 | PostHog user attribution is job-only | No per-user cost attribution until JWT auth | Subscription/API-auth spec |
 | PostHog is disabled by default | No production events until configured | Set `POSTHOG_ENABLED=true` and a project key |
+| Live account-deletion Edge Functions/schema are not vendored here | The web flow calls the live `delete-now`; this checkout cannot reproduce the purge | Reconcile with `supabase db pull` and vendor the functions before enabling web deletion |
+| Web deletion is feature-flagged off | Play submission still needs the live URL and Data deletion field | Complete the cross-repo prerequisites, enable the flag, verify, then submit |
+| No post-deletion email or branded support address | Users rely on the on-screen confirmation; support is Gmail | Add a transactional email provider and branded support in a follow-up |
 
 ---
 
@@ -685,6 +703,7 @@ they do not have separate spec folders yet.
 | `docs/specs/02-ai-providers/2026-10-24-auto-categorization-design.md` | Spec | Implemented | Gemini category selection, queue fields, confidence threshold |
 | `docs/specs/02-ai-providers/2026-10-31-posthog-llm-observability-design.md` | Spec | Implemented (job-only attribution) | `$ai_generation` events, usage/cost, latency, failure isolation |
 | `docs/specs/04-web-content/2026-11-15-privacy-policy-page-design.md` | Spec | In progress | Public `GET /privacy` HTML page and plain-text `GET /` placeholder |
+| `docs/specs/04-web-content/2026-12-12-public-account-deletion-page-design.md` | Spec | In progress | Public `GET /delete-account`, real magic-link email, feature-flagged `delete-now` |
 | `docs/specs/05-subscriptions/2026-12-12-revenuecat-entitlement-sync-design.md` | Spec | Implemented | Lazy RevenueCat entitlement sync and `profiles.pro_synced_at` |
 | `docs/plans/01-api/2026-09-13-prettycash-backend-receipt-analysis.md` | Plan | Implemented | Initial API + Gemini extraction |
 | `docs/plans/01-api/2026-10-24-receipt-analysis-idempotency.md` | Plan | Implemented | `Idempotency-Key`, `request_id`, duplicate-job reuse |
@@ -694,6 +713,7 @@ they do not have separate spec folders yet.
 | `docs/plans/02-ai-providers/2026-10-24-auto-categorization.md` | Plan | Implemented | Gemini category selection, queue fields, confidence threshold |
 | `docs/plans/02-ai-providers/2026-10-31-posthog-llm-observability.md` | Plan | Implemented | `$ai_generation` events, usage/cost, latency, failure isolation |
 | `docs/plans/04-web-content/2026-11-16-privacy-policy-page.md` | Plan | In progress | Public `GET /privacy` HTML page and plain-text `GET /` placeholder |
+| `docs/plans/04-web-content/2026-12-12-public-account-deletion-page.md` | Plan | In progress | Milestone 1 page + real email verification; worker guard; cascade migration |
 | `docs/plans/05-subscriptions/2026-12-12-revenuecat-entitlement-sync.md` | Plan | Implemented | Lazy RevenueCat entitlement sync and `profiles.pro_synced_at` |
 
 The frontend synthetic `$ai_generation` event was removed as part of the PostHog observability
@@ -723,5 +743,8 @@ manual checks are outstanding:
 | 2026-11-16 | Added public `GET /privacy` serving the static privacy policy from the API image | `2026-11-15-privacy-policy-page-design.md` |
 | 2026-11-16 | Added plain-text `GET /` placeholder so the bare domain no longer returns the JSON 404 envelope | `2026-11-15-privacy-policy-page-design.md` |
 | 2026-12-12 | Implemented lazy RevenueCat entitlement sync on `GET /billing/entitlement`: `profiles.pro_synced_at`, 300 s TTL, 3 s budget, fail-open; webhook resets the TTL | `2026-12-12-revenuecat-entitlement-sync-design.md` |
+| 2026-12-12 | Added public `GET /delete-account` with the PrettyCash brand, real Supabase PKCE magic-link email, MFA guard, CSP/`no-store`, and feature-flagged `delete-now` | `2026-12-12-public-account-deletion-page-design.md` |
+| 2026-12-12 | Workers skip queued jobs whose `receipt_jobs` row was deleted; added `receipt_jobs.user_id` cascade/index migration | `2026-12-12-public-account-deletion-page-design.md` |
+| 2026-12-12 | Privacy policy now discloses immediate web deletion, the 30-day in-app grace period, and retained records | `2026-12-12-public-account-deletion-page-design.md` |
 
 Append a new row for every implemented architectural change. Do not rewrite history.
