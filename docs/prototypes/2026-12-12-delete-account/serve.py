@@ -8,9 +8,9 @@ Then open:
     http://localhost:8099/delete-account
 """
 
+import os
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-import os
 
 ROOT = Path(__file__).resolve().parent
 PORT = 8099
