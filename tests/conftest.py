@@ -60,6 +60,7 @@ def settings() -> Settings:
         redis_url="redis://localhost:6379/0",
         supabase_url="https://example.supabase.co",
         supabase_service_role_key="test-service-role-key",
+        supabase_anon_key="test-anon-key",
         rate_limit_per_minute=30,
     )
 
