@@ -3,6 +3,7 @@ from datetime import UTC, datetime
 from typing import Any
 
 from fastapi import APIRouter, Depends, Header, Request
+from starlette.concurrency import run_in_threadpool
 
 from app.api.deps import require_user
 from app.core.errors import UnauthorizedError
@@ -23,7 +24,10 @@ def _entitlement_payload(entitlement: Entitlement) -> dict[str, Any]:
 
 @router.get("/entitlement")
 async def entitlement(request: Request, user: Any = Depends(require_user)):
-    return _entitlement_payload(request.app.state.quota.entitlement(str(user.id)))
+    result = await run_in_threadpool(
+        request.app.state.quota.entitlement, str(user.id), sync=True
+    )
+    return _entitlement_payload(result)
 
 
 @router.post("/revenuecat/webhook", status_code=204)
@@ -77,6 +81,8 @@ async def revenuecat_webhook(
         }
     else:
         return
+
+    patch["pro_synced_at"] = datetime.now(UTC).isoformat()
 
     request.app.state.supabase.table("profiles").update(patch).eq(
         "user_id", user_id

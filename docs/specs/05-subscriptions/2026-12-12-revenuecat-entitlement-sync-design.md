@@ -1,7 +1,7 @@
 ---
 title: "RevenueCat Entitlement Sync"
 type: spec
-status: proposed
+status: implemented
 date: 2026-12-12
 section: subscriptions
 tags:
@@ -14,8 +14,8 @@ tags:
 # PrettyCash Backend — RevenueCat Entitlement Sync (Design)
 
 **Date:** 2026-12-12
-**Status:** Proposed
-**Implementation status:** Not implemented. Spec only. This PR does not change code, migrations, configuration, or deployment.
+**Status:** Implemented
+**Implementation status:** Implemented in code 2026-12-12. Migration `0006`, the `goog_` key, and the manual Pro-row cleanup are part of the rollout, not this PR.
 
 ---
 
@@ -124,12 +124,17 @@ class RevenueCatEntitlement:
 
 Parse `subscriber.entitlements.prettycash_pro`:
 
-- `is_active` from `is_active`.
-- `expires_at` from `expires_date`.
-- `will_renew` from `will_renew`.
+- `expires_at` from `expires_date` (fallback `grace_period_expires_date`).
+- `is_active`: use an explicit `is_active` when present; otherwise a future
+  `expires_date`/`grace_period_expires_date` is active, and a lifetime entitlement (product with no
+  expiry) is active.
+- `will_renew`: use an explicit `will_renew` when present; otherwise use
+  `subscriber.subscriptions[product_identifier]` and require no
+  `unsubscribe_detected_at`/`billing_issues_detected_at` plus a non-null `expires_date`.
 
-A missing entitlement returns `RevenueCatEntitlement(False, None, False)`. This includes a `201`
-response with an empty `entitlements` object and a `404` response.
+RevenueCat v1 entitlement objects do not include `is_active` or `will_renew`; the derivation is the
+normal path. A missing entitlement returns `RevenueCatEntitlement(False, None, False)`. This includes
+a `201` response with an empty `entitlements` object and a `404` response.
 
 The client makes up to two attempts:
 
@@ -165,7 +170,10 @@ GET /billing/entitlement
       → if should_sync:
           → RevenueCatClient.fetch_entitlement(user_id)
           → if result is not None:
-              update profiles (is_pro, pro_expires_at, pro_will_renew, pro_synced_at, pro_source)
+              update profiles ... where pro_synced_at is unchanged
+              (a concurrent webhook wins; re-read and evaluate its row)
+          → if result is None:
+              keep the row and back off this worker for the TTL
       → evaluate entitlement from the updated profile
   → return payload
 ```
@@ -196,7 +204,7 @@ No index is needed. The column is read by primary-key lookup.
 - **RevenueCat 201 with an empty entitlement, or 404:** treat as not Pro, write `is_pro=false`, and
   clear the expiry. This removes stale access.
 - **Non-`goog_` key:** disable sync, log one warning, and keep the webhook. No startup failure.
-- **Concurrent requests:** both may sync. The update is idempotent; the last write wins.
+- **Concurrent requests:** both may sync. The write is a compare-and-set on the `pro_synced_at` value that was read. If a webhook wrote first, the stale sync does not overwrite it; the fresh row is re-read and evaluated.
 - **Public key only:** `goog_...` is already shipped in the app. The secret key never enters the
   backend.
 - **Logs:** do not log the API key, the response body, or receipt data.
@@ -255,9 +263,11 @@ These updates belong in the implementation PR, not this spec PR:
 - TTL is 300 seconds, for Pro and free users alike.
 - The client has a 3 s total budget: two 1.5 s attempts with 250 ms backoff.
 - Retry only on timeout, network error, or 5xx. Do not retry 4xx.
-- A 201 with an empty entitlement or a 404 clears Pro. A transport failure keeps the row.
+- A 201 with an empty entitlement or a 404 clears Pro. A transport failure keeps the row and backs
+  off this worker for the TTL.
 - Sync is enabled when a `goog_` key is set. An empty or non-`goog_` key disables it.
-- No lock. Concurrent syncs are idempotent; the last write wins.
+- No lock. Concurrent syncs are idempotent; the `pro_synced_at` compare-and-set lets a newer webhook
+  write win.
 - Rollout clears the one manual Pro row. All other rows repair on demand.
 - The webhook remains the primary writer and sets `pro_synced_at`.
 - Play-only. No iOS key or code path in this iteration.

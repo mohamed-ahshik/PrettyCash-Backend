@@ -15,6 +15,7 @@ from app.core.logging import configure_logging
 from app.queue.redis import CLASSIFY_QUEUE, RedisQueue
 from app.services.quota import QuotaService
 from app.services.ratelimit import RedisRateLimiter
+from app.services.revenuecat import RevenueCatClient
 from app.store.base import JobStore
 from app.store.supabase import SupabaseJobStore
 from supabase import create_client
@@ -48,7 +49,19 @@ def create_app(
     app.state.rate_limiter = RedisRateLimiter(redis_client, settings.rate_limit_per_minute)
     app.state.job_store = job_store
     app.state.supabase = supabase_client
-    app.state.quota = QuotaService(supabase_client)
+    revenuecat_key = settings.revenuecat_api_key.strip()
+    revenuecat = None
+    if revenuecat_key.startswith("goog_"):
+        revenuecat = RevenueCatClient(
+            revenuecat_key, settings.revenuecat_timeout_seconds
+        )
+    elif revenuecat_key:
+        logging.getLogger(__name__).warning(
+            "RevenueCat sync disabled: REVENUECAT_API_KEY is not a Play goog_ key"
+        )
+    app.state.quota = QuotaService(
+        supabase_client, revenuecat, settings.revenuecat_sync_ttl_seconds
+    )
 
     app.include_router(api_router)
     app.include_router(pages_router)
