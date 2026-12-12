@@ -30,3 +30,9 @@ async def test_privacy_page_links_to_account_deletion(client):
     response = await client.get("/privacy")
     assert "https://prettycash.app/delete-account" in response.text
     assert "deactivate or delete" not in response.text.lower()
+
+
+async def test_privacy_page_has_current_revision_date(client):
+    response = await client.get("/privacy")
+    assert "Last updated December 12, 2026" in response.text
+    assert "Last updated November 15, 2026" not in response.text

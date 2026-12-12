@@ -561,6 +561,31 @@
 
     .confirm-summary li svg { flex: none; margin-top: 1px; color: var(--danger); }
 
+    .confirm-disclosures {
+      margin-top: 12px;
+      padding: 12px 14px;
+      border-radius: 12px;
+      font-size: 12px;
+      line-height: 16px;
+    }
+
+    .confirm-disclosures p { margin: 0; }
+    .confirm-disclosures a { font-weight: 600; }
+
+    #confirm-retention {
+      background: var(--muted-fill);
+      color: var(--muted);
+    }
+
+    #confirm-retention a { color: var(--green); }
+
+    #confirm-subscription {
+      background: var(--yellow-surface);
+      color: var(--yellow-foreground);
+    }
+
+    #confirm-subscription a { color: var(--yellow-foreground); }
+
     .success-icon {
       width: 56px;
       height: 56px;

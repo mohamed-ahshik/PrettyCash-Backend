@@ -120,6 +120,13 @@ def test_mark_processing():
     assert client.calls[2] == ("select", ("id",))
 
 
+def test_mark_processing_returns_false_when_no_row():
+    client = FakeSupabaseClient()
+    client.next_data = []
+    store = SupabaseJobStore(client)
+    assert store.mark_processing("missing") is False
+
+
 def test_complete_updates_result():
     client = FakeSupabaseClient()
     store = SupabaseJobStore(client)

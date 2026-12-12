@@ -43,9 +43,10 @@
     });
   };
 
-  const showError = (title, copy) => {
+  const showError = (title, copy, canRetry = true) => {
     errorTitle.textContent = title;
     errorCopy.textContent = copy;
+    retryButton.hidden = !canRetry;
     show("error");
   };
 
@@ -71,7 +72,28 @@
     show("request");
   };
 
-  const setVerified = async (user) => {
+  const setVerified = async () => {
+    let user;
+    try {
+      const { data, error } = await supabase.auth.getUser();
+      if (error || !data || !data.user) {
+        await signOutLocal();
+        showError(
+          "We couldn't verify this account",
+          "Use the app or contact support to delete this account.",
+        );
+        return;
+      }
+      user = data.user;
+    } catch {
+      await signOutLocal();
+      showError(
+        "We couldn't verify this account",
+        "Use the app or contact support to delete this account.",
+      );
+      return;
+    }
+
     try {
       const { data, error } = await supabase.auth.mfa.getAuthenticatorAssuranceLevel();
       if (error) {
@@ -132,13 +154,23 @@
       showError(
         "Account deletion is unavailable",
         "This page is not configured. Contact support.",
+        false,
       );
       return;
     }
 
-    supabase = window.supabase.createClient(config.supabaseUrl, config.supabaseAnonKey, {
-      auth: { flowType: 'pkce', detectSessionInUrl: true },
-    });
+    try {
+      supabase = window.supabase.createClient(config.supabaseUrl, config.supabaseAnonKey, {
+        auth: { flowType: 'pkce', detectSessionInUrl: true },
+      });
+    } catch {
+      showError(
+        "Account deletion is unavailable",
+        "This page is not configured. Contact support.",
+        false,
+      );
+      return;
+    }
 
     if (authErrorInUrl()) {
       showError("This link is invalid or expired", "Request a new link to continue.");
@@ -147,14 +179,14 @@
 
     supabase.auth.onAuthStateChange((_event, session) => {
       if (session && session.user) {
-        void setVerified(session.user);
+        void setVerified();
       }
     });
 
     try {
       const { data } = await supabase.auth.getSession();
       if (data && data.session && data.session.user) {
-        await setVerified(data.session.user);
+        await setVerified();
       } else {
         show("request");
       }
@@ -168,6 +200,8 @@
 
   form.addEventListener("submit", async (event) => {
     event.preventDefault();
+
+    if (!supabase) return;
 
     if (!emailInput.value || !emailInput.checkValidity()) {
       emailInput.reportValidity();
@@ -212,7 +246,7 @@
   });
 
   deleteButton.addEventListener("click", async () => {
-    if (!config.deletionEnabled || deleteButton.disabled) return;
+    if (!supabase || !config.deletionEnabled || deleteButton.disabled) return;
     if (!finalConfirm.checked) {
       finalConfirm.reportValidity();
       return;
