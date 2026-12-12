@@ -31,7 +31,7 @@ def process_job(
     analyzer: ReceiptAnalyzer,
     job_store: JobStore,
     analytics: Analytics | None = None,
-) -> ReceiptDraft:
+) -> ReceiptDraft | None:
     on_llm_call = None
     if analytics is not None:
         def on_llm_call(record):
@@ -43,8 +43,11 @@ def process_job(
                 auto_categorize=job.auto_categorize,
             )
 
+    if not job_store.mark_processing(job.job_id):
+        logger.info("Skipping deleted job %s", job.job_id)
+        return None
+
     try:
-        job_store.mark_processing(job.job_id)
         image_bytes = base64.b64decode(job.image_base64)
         draft = analyzer.analyze(
             image_bytes,
@@ -81,8 +84,11 @@ def run_worker(
             time.sleep(poll_interval)
             continue
         try:
-            process_job(job, analyzer, job_store, analytics)
-            logger.info("Processed job %s", job.job_id)
+            draft = process_job(job, analyzer, job_store, analytics)
+            if draft is None:
+                logger.info("Skipped deleted job %s", job.job_id)
+            else:
+                logger.info("Processed job %s", job.job_id)
         except Exception:  # noqa: BLE001 - worker must keep running on bad jobs
             logger.exception("Failed to process job %s", job.job_id)
 

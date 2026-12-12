@@ -43,10 +43,15 @@ class SupabaseJobStore:
         )
         return res.data[0]["id"] if res.data else None
 
-    def mark_processing(self, job_id: str) -> None:
-        self._client.table(self.TABLE).update(
-            {"status": JobStatus.PROCESSING.value}
-        ).eq("id", job_id).execute()
+    def mark_processing(self, job_id: str) -> bool:
+        res = (
+            self._client.table(self.TABLE)
+            .update({"status": JobStatus.PROCESSING.value})
+            .eq("id", job_id)
+            .select("id")
+            .execute()
+        )
+        return bool(res.data)
 
     def record_classification(self, job_id: str, score: float, model: str) -> None:
         self._client.table(self.TABLE).update(

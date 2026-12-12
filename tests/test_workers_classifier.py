@@ -34,8 +34,9 @@ class RecordingStore:
         self.rows = {}
         self.rejected = None
 
-    def mark_processing(self, job_id: str) -> None:
+    def mark_processing(self, job_id: str) -> bool:
         self.rows.setdefault(job_id, {})["status"] = "processing"
+        return True
 
     def record_classification(self, job_id: str, score: float, model: str) -> None:
         self.rows.setdefault(job_id, {}).update(
@@ -124,6 +125,20 @@ def test_process_job_fails_when_forwarding_fails(job_store):
     assert row["status"] == "failed"
     assert row["error_code"] == "INTERNAL"
     assert row["error_message"] == "Receipt processing failed"
+
+
+class MissingJobStore(RecordingStore):
+    def mark_processing(self, job_id: str) -> bool:
+        return False
+
+
+def test_process_job_skips_when_the_job_row_is_gone():
+    extract = SyncQueue()
+    result = process_job(
+        _job(), FakeClassifier(noul=0.9), extract, MissingJobStore(), threshold=0.3
+    )
+    assert result is False
+    assert extract.size() == 0
 
 
 def test_process_job_forwards_category_fields(job_store):

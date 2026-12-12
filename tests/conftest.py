@@ -27,8 +27,9 @@ class FakeJobStore:
             self.request_ids[request_id] = job_id
         return CreatedJob(job_id, True)
 
-    def mark_processing(self, job_id: str) -> None:
+    def mark_processing(self, job_id: str) -> bool:
         self.rows.setdefault(job_id, {})["status"] = "processing"
+        return True
 
     def record_classification(self, job_id: str, score: float, model: str) -> None:
         row = self.rows.setdefault(job_id, {})
