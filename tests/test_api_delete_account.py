@@ -26,3 +26,17 @@ async def test_delete_account_trailing_slash_redirects(client):
 async def test_delete_account_page_not_in_openapi(client):
     response = await client.get("/openapi.json")
     assert "/delete-account" not in response.json()["paths"]
+
+
+async def test_delete_account_page_uses_local_brand_assets(client):
+    response = await client.get("/delete-account")
+    assert "assets/profile.png" in response.text
+    assert "assets/Poppins-Regular.ttf" in response.text
+    assert "assets/supabase-js.min.js" in response.text
+    assert "assets/delete-account.css" in response.text
+
+
+async def test_delete_account_asset_is_public(client):
+    response = await client.get("/delete-account/assets/favicon.png")
+    assert response.status_code == 200
+    assert response.headers["content-type"] == "image/png"

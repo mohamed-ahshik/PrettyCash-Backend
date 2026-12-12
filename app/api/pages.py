@@ -11,6 +11,9 @@ PRIVACY_PAGE = Path(__file__).resolve().parents[1] / "static" / "privacy.html"
 DELETE_ACCOUNT_PAGE = (
     Path(__file__).resolve().parents[1] / "static" / "delete-account.html"
 )
+DELETE_ACCOUNT_ASSETS = (
+    Path(__file__).resolve().parents[1] / "static" / "delete-account" / "assets"
+)
 
 
 @router.get("/", include_in_schema=False)

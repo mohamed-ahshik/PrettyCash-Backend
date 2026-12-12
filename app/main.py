@@ -4,9 +4,11 @@ from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
+from fastapi.staticfiles import StaticFiles
 from redis import Redis
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
+from app.api.pages import DELETE_ACCOUNT_ASSETS
 from app.api.pages import router as pages_router
 from app.api.v1.router import api_router
 from app.core.config import Settings, get_settings
@@ -65,6 +67,11 @@ def create_app(
 
     app.include_router(api_router)
     app.include_router(pages_router)
+    app.mount(
+        "/delete-account/assets",
+        StaticFiles(directory=DELETE_ACCOUNT_ASSETS),
+        name="delete-account-assets",
+    )
 
     @app.exception_handler(AppError)
     async def app_error_handler(request: Request, exc: AppError) -> JSONResponse:
