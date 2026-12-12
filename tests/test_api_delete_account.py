@@ -40,3 +40,24 @@ async def test_delete_account_asset_is_public(client):
     response = await client.get("/delete-account/assets/favicon.png")
     assert response.status_code == 200
     assert response.headers["content-type"] == "image/png"
+
+
+async def test_delete_account_script_pins_security_contract(client):
+    response = await client.get("/delete-account/assets/delete-account.js")
+    assert response.status_code == 200
+    text = response.text
+    assert "flowType: 'pkce'" in text
+    assert "shouldCreateUser: false" in text
+    assert "getAuthenticatorAssuranceLevel" in text
+    assert "delete-now" in text
+    assert "deletionEnabled" in text
+
+
+async def test_delete_account_page_sets_security_headers(client):
+    response = await client.get("/delete-account")
+    csp = response.headers["content-security-policy"]
+    assert "default-src 'self'" in csp
+    assert "script-src 'self'" in csp
+    assert "connect-src 'self' https://example.supabase.co" in csp
+    assert "frame-ancestors 'none'" in csp
+    assert "base-uri 'none'" in csp

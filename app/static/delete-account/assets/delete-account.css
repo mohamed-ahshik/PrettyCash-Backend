@@ -424,6 +424,13 @@
       text-underline-offset: 2px;
     }
 
+    .error-text {
+      color: var(--danger);
+      font-size: 12px;
+      line-height: 16px;
+      margin: 0 0 12px;
+    }
+
     .security-note {
       display: flex;
       gap: 9px;
@@ -440,6 +447,7 @@
     .security-note svg { flex: none; margin-top: 1px; }
     .security-note strong { font-weight: 600; }
 
+    [hidden] { display: none !important; }
     .flow-view { animation: rise 280ms ease both; }
     .flow-view[hidden] { display: none !important; }
     #request-view { animation: none; }
@@ -466,6 +474,19 @@
     .flow-icon.amber {
       background: var(--yellow-surface);
       color: var(--yellow-foreground);
+    }
+
+    .spinner {
+      width: 22px;
+      height: 22px;
+      border-radius: 50%;
+      border: 3px solid var(--mint-strong);
+      border-top-color: var(--green);
+      animation: spin 900ms linear infinite;
+    }
+
+    @keyframes spin {
+      to { transform: rotate(360deg); }
     }
 
     .mock-email {

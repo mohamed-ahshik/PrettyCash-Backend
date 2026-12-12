@@ -44,7 +44,16 @@
 
     <section class="layout" aria-label="Account deletion options">
       <article class="card request-card">
-        <div id="request-view" class="flow-view">
+        <div class="flow-view" id="loading-view">
+          <div class="flow-icon"><span class="spinner" aria-hidden="true"></span></div>
+          <h2>Checking your link</h2>
+          <p class="card-copy">One moment while we verify your account.</p>
+          <noscript>
+            <p class="card-copy">This page needs JavaScript. Use the app or contact support.</p>
+          </noscript>
+        </div>
+
+        <div id="request-view" class="flow-view" hidden>
           <div class="card-kicker">
             <span class="step-label">Web request</span>
             <span class="time-pill">About 2 minutes</span>
@@ -101,20 +110,9 @@
             we sent a single-use verification link. It expires in 24 hours.
           </p>
 
-          <div class="mock-email">
-            <div class="mock-email-top"><strong>PrettyCash</strong><span>now</span></div>
-            <div class="mock-email-subject">Verify your account deletion request</div>
-            <p>
-              We received a request to delete your PrettyCash account. Open the secure
-              page to confirm. This link can only be used once and expires in 24 hours.
-            </p>
-            <button class="button button-primary" type="button" id="preview-confirm">Verify and continue</button>
-            <p class="fine-print" style="margin-top: 10px;">If you didn't request this, ignore this email. Your account won't be deleted.</p>
-          </div>
-
           <div class="security-note">
             <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10Z"/></svg>
-            <span><strong>Opening the email is not enough.</strong> You must confirm on the secure page before anything is deleted.</span>
+            <span><strong>Opening the email is not enough.</strong> Open the link on this device and confirm on the secure page before anything is deleted.</span>
           </div>
 
           <div class="success-actions">
@@ -159,6 +157,15 @@
             <span>I understand this can't be undone.</span>
           </label>
 
+          <div class="security-note" id="deletion-disabled-note" hidden>
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10Z"/></svg>
+            <span><strong>Verification only.</strong> Account deletion is not enabled in this build.</span>
+          </div>
+
+          <p class="error-text" id="delete-error" role="alert" hidden>
+            We couldn't delete your account. Please try again or contact support.
+          </p>
+
           <div class="success-actions">
             <button class="button button-danger" type="button" id="delete-account">Delete my account permanently</button>
             <button class="button button-secondary" type="button" id="cancel-confirm">Cancel</button>
@@ -167,6 +174,23 @@
           <p class="fine-print">
             If you didn't request this, cancel and
             <a href="mailto:hello.prettycash@gmail.com">contact support</a>.
+          </p>
+        </div>
+
+        <div class="flow-view" id="error-view" hidden>
+          <div class="flow-icon amber">
+            <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 9v4"/><path d="M12 17h.01"/><path d="M10.3 3.8 2.4 17.5A2 2 0 0 0 4.1 20.5h15.8a2 2 0 0 0 1.7-3L13.7 3.8a2 2 0 0 0-3.4 0Z"/></svg>
+          </div>
+          <h2 id="error-title">Something went wrong</h2>
+          <p class="card-copy" id="error-copy">
+            This link is invalid or expired. Request a new one.
+          </p>
+          <button class="button button-primary" type="button" id="retry-button">
+            Request a new link
+          </button>
+          <p class="fine-print">
+            Need help? Contact
+            <a href="mailto:hello.prettycash@gmail.com">hello.prettycash@gmail.com</a>.
           </p>
         </div>
 

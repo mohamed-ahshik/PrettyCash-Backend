@@ -1,6 +1,7 @@
 import html
 import json
 from pathlib import Path
+from urllib.parse import urlparse
 
 from fastapi import APIRouter, Request
 from fastapi.responses import FileResponse, HTMLResponse, PlainTextResponse
@@ -42,10 +43,24 @@ async def delete_account(request: Request) -> HTMLResponse:
         "__PRETTYCASH_CONFIG__",
         html.escape(json.dumps(config, separators=(",", ":")), quote=True),
     )
+    supabase = urlparse(settings.supabase_url)
+    supabase_origin = f"{supabase.scheme}://{supabase.netloc}"
+    csp = (
+        "default-src 'self'; "
+        "script-src 'self'; "
+        "style-src 'self' 'unsafe-inline'; "
+        "img-src 'self' data:; "
+        "font-src 'self'; "
+        f"connect-src 'self' {supabase_origin}; "
+        "frame-ancestors 'none'; "
+        "base-uri 'none'; "
+        "form-action 'self'"
+    )
     return HTMLResponse(
         page,
         headers={
             "Cache-Control": "no-store",
+            "Content-Security-Policy": csp,
             "Referrer-Policy": "no-referrer",
             "X-Frame-Options": "DENY",
             "X-Content-Type-Options": "nosniff",
