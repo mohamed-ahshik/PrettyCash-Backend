@@ -19,7 +19,8 @@ Read the architecture before creating, writing, or implementing any spec.
 ```bash
 uv sync
 cp .env.example .env   # fill in GEMINI_API_KEY, VISION_API_KEY, REDIS_URL,
-                       # SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY, OPENROUTER_JEV_API_KEY
+                       # SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY, SUPABASE_ANON_KEY,
+                       # OPENROUTER_JEV_API_KEY
 ```
 
 ## Run locally
@@ -51,12 +52,15 @@ uv run ruff check .
 
 See `docs/specs/SPECS.md` for the full contract.
 
-## Privacy policy
+## Public web pages
 
-Served by the API at `GET /privacy`, without authentication:
-`https://prettycash.app/privacy` (or `http://localhost:8000/privacy` locally).
+Served by the API without authentication:
 
-The bare domain `GET /` returns the plain text `PrettyCash` until a landing page replaces it.
+- `GET /privacy` — `https://prettycash.app/privacy` (or `http://localhost:8000/privacy` locally).
+- `GET /delete-account` — branded account-deletion page. It sends a real Supabase magic-link email,
+  verifies the returning session, and shows the final delete action. Deletion is disabled unless
+  `ACCOUNT_DELETION_WEB_ENABLED=true`; the page still runs the verification flow when false.
+- `GET /` returns the plain text `PrettyCash` until a landing page replaces it.
 
 ## LLM Observability
 

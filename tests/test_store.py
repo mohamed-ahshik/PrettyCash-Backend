@@ -111,10 +111,13 @@ def test_create_recovers_from_unique_violation():
 
 def test_mark_processing():
     client = FakeSupabaseClient()
+    client.next_data = [{"id": "abc"}]
     store = SupabaseJobStore(client)
-    store.mark_processing("abc")
+    result = store.mark_processing("abc")
+    assert result is True
     assert client.calls[0] == ("update", {"status": JobStatus.PROCESSING.value})
     assert client.calls[1] == ("eq", "id", "abc")
+    assert client.calls[2] == ("select", ("id",))
 
 
 def test_complete_updates_result():

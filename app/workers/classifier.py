@@ -51,7 +51,9 @@ def process_job(
     analytics: Analytics | None = None,
 ) -> bool:
     started = time.monotonic()
-    job_store.mark_processing(job.job_id)
+    if not job_store.mark_processing(job.job_id):
+        logger.info("Skipping deleted job %s", job.job_id)
+        return False
 
     on_llm_call = None
     if analytics is not None:

@@ -24,3 +24,9 @@ async def test_root_shows_prettycash_text(client):
     assert response.status_code == 200
     assert response.headers["content-type"] == "text/plain; charset=utf-8"
     assert response.text == "PrettyCash"
+
+
+async def test_privacy_page_links_to_account_deletion(client):
+    response = await client.get("/privacy")
+    assert "https://prettycash.app/delete-account" in response.text
+    assert "deactivate or delete" not in response.text.lower()

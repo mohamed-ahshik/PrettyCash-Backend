@@ -11,6 +11,8 @@ class Settings(BaseSettings):
     redis_url: str
     supabase_url: str
     supabase_service_role_key: str
+    supabase_anon_key: str = ""
+    account_deletion_web_enabled: bool = False
     openrouter_jev_api_key: str = ""
     openrouter_jev_model: str = "typesafe/jev-1.14"
     receipt_classifier_threshold: float = Field(default=0.3, ge=0.0, le=1.0)

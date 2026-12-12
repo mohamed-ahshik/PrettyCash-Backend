@@ -110,3 +110,19 @@ def test_process_job_fails_on_error(job_store):
     assert job_store.get("job-1")["status"] == "failed"
     assert job_store.get("job-1")["error_code"] == "INTERNAL"
     assert job_store.get("job-1")["error_message"] == "Receipt analysis failed"
+
+
+class MissingJobStore:
+    def mark_processing(self, job_id: str) -> bool:
+        return False
+
+
+def test_process_job_skips_when_the_job_row_is_gone():
+    analyzer = RecordingAnalyzer()
+    result = process_job(
+        Job(job_id="deleted", image_base64="aGk=", mime_type="image/jpeg"),
+        analyzer,
+        MissingJobStore(),
+    )
+    assert result is None
+    assert analyzer.kwargs is None

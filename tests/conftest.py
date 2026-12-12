@@ -27,8 +27,9 @@ class FakeJobStore:
             self.request_ids[request_id] = job_id
         return CreatedJob(job_id, True)
 
-    def mark_processing(self, job_id: str) -> None:
+    def mark_processing(self, job_id: str) -> bool:
         self.rows.setdefault(job_id, {})["status"] = "processing"
+        return True
 
     def record_classification(self, job_id: str, score: float, model: str) -> None:
         row = self.rows.setdefault(job_id, {})
@@ -60,6 +61,7 @@ def settings() -> Settings:
         redis_url="redis://localhost:6379/0",
         supabase_url="https://example.supabase.co",
         supabase_service_role_key="test-service-role-key",
+        supabase_anon_key="test-anon-key",
         rate_limit_per_minute=30,
     )
 
