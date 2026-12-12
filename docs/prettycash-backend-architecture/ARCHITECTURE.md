@@ -621,6 +621,7 @@ Obsidian vault; these notes are the graph entry points.
 - [[QUEUES-AND-WORKERS]] / [[QUEUES-AND-WORKERS-PLANS]] — queues, workers, job lifecycle, and
   storage changes.
 - [[WEB-CONTENT]] / [[WEB-CONTENT-PLANS]] — public, non-API pages served by the API.
+- [[SUBSCRIPTIONS]] — RevenueCat entitlement source, webhook, and lazy sync.
 
 Only sections with actual documents have folders. Folders use a two-digit ordinal (`01-`, `02-`,
 `03-`, `04-`) so specs and plans sort in the same order. Data storage, deployment, configuration,
@@ -633,6 +634,7 @@ they do not have separate spec folders yet.
 | `docs/specs/02-ai-providers/` / `docs/plans/02-ai-providers/` | §10 AI Provider Integrations |
 | `docs/specs/03-queues-and-workers/` / `docs/plans/03-queues-and-workers/` | §5 Queue/Worker layers, §7 Request and Data Flow, §9 Data Storage |
 | `docs/specs/04-web-content/` / `docs/plans/04-web-content/` | §8 API Contract, §12 Deployment |
+| `docs/specs/05-subscriptions/` / `docs/plans/05-subscriptions/` | §8 API Contract, §9 Data Storage, §10 AI Provider Integrations, §11 Configuration |
 
 ### Documents
 
@@ -646,6 +648,7 @@ they do not have separate spec folders yet.
 | `docs/specs/02-ai-providers/2026-10-24-auto-categorization-design.md` | Spec | Implemented | Gemini category selection, queue fields, confidence threshold |
 | `docs/specs/02-ai-providers/2026-10-31-posthog-llm-observability-design.md` | Spec | Implemented (job-only attribution) | `$ai_generation` events, usage/cost, latency, failure isolation |
 | `docs/specs/04-web-content/2026-11-15-privacy-policy-page-design.md` | Spec | In progress | Public `GET /privacy` HTML page and plain-text `GET /` placeholder |
+| `docs/specs/05-subscriptions/2026-12-12-revenuecat-entitlement-sync-design.md` | Spec | Proposed | Lazy RevenueCat entitlement sync and `profiles.pro_synced_at` |
 | `docs/plans/01-api/2026-09-13-prettycash-backend-receipt-analysis.md` | Plan | Implemented | Initial API + Gemini extraction |
 | `docs/plans/01-api/2026-10-24-receipt-analysis-idempotency.md` | Plan | Implemented | `Idempotency-Key`, `request_id`, duplicate-job reuse |
 | `docs/plans/03-queues-and-workers/2026-09-13-prettycash-backend-redis-queue.md` | Plan | Implemented | Async queue + Supabase job store |
