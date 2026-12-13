@@ -1,4 +1,5 @@
 import json
+import time
 
 from app.queue.base import Job
 
@@ -12,6 +13,7 @@ class RedisQueue:
         self._queue_key = queue_key
 
     def enqueue(self, job: Job) -> None:
+        job.queue_entered_at = time.time()
         payload = json.dumps(
             {
                 "job_id": job.job_id,
@@ -20,6 +22,8 @@ class RedisQueue:
                 "auto_categorize": job.auto_categorize,
                 "categories": job.categories,
                 "user_id": job.user_id,
+                "enqueued_at": job.enqueued_at,
+                "queue_entered_at": job.queue_entered_at,
             }
         )
         self._redis.lpush(self._queue_key, payload)
@@ -36,6 +40,8 @@ class RedisQueue:
             auto_categorize=bool(data.get("auto_categorize", False)),
             categories=data.get("categories") or [],
             user_id=data.get("user_id"),
+            enqueued_at=data.get("enqueued_at"),
+            queue_entered_at=data.get("queue_entered_at"),
         )
 
     def size(self) -> int:

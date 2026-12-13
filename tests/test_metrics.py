@@ -222,6 +222,28 @@ def test_track_supabase_records_error_and_reraises(metric_value):
     assert metric_value("prettycash_supabase_operations_total", labels) == before + 1
 
 
+def test_queue_depth_and_redis_up_are_scrape_time_gauges(metric_value):
+    bind_queue_depth(lambda: {"classify": 3, "extract": 5})
+    try:
+        assert metric_value("prettycash_queue_depth", {"queue": "classify"}) == 3.0
+        assert metric_value("prettycash_queue_depth", {"queue": "extract"}) == 5.0
+        assert metric_value("prettycash_redis_up") == 1.0
+    finally:
+        bind_queue_depth(None)
+
+
+def test_queue_depth_provider_error_sets_up_zero(metric_value):
+    def broken():
+        raise RuntimeError("redis down")
+
+    bind_queue_depth(broken)
+    try:
+        assert metric_value("prettycash_redis_up") == 0.0
+        assert math.isnan(metric_value("prettycash_queue_depth", {"queue": "classify"}))
+    finally:
+        bind_queue_depth(None)
+
+
 def test_bind_queue_depth_exports_scrape_time_values(metric_value):
     bind_queue_depth(lambda: {"classify": 3, "extract": 5})
     try:
@@ -483,3 +505,46 @@ def test_lifespan_starts_and_stops_metrics_server(settings, monkeypatch):
     with TestClient(app):
         assert calls == [(9270, "127.0.0.1")]
     assert fake.shutdown_called is True
+
+
+def test_lifespan_binds_and_clears_queue_depth(settings, monkeypatch):
+    import app.main as main_module
+
+    class FakeQueueRedis:
+        def __init__(self):
+            self.keys = []
+            self.closed = False
+
+        def llen(self, key):
+            self.keys.append(key)
+            return {"receipt:classify": 1, "receipt:queue": 2}[key]
+
+        def close(self):
+            self.closed = True
+
+    redis_client = FakeQueueRedis()
+    created = []
+    monkeypatch.setattr(
+        main_module.Redis,
+        "from_url",
+        classmethod(
+            lambda cls, url, **kwargs: created.append((url, kwargs)) or redis_client
+        ),
+    )
+    bound = []
+    monkeypatch.setattr(main_module, "bind_queue_depth", bound.append)
+    app = main_module.create_app(
+        settings, job_store=object(), redis_client=fakeredis.FakeRedis()
+    )
+
+    from fastapi.testclient import TestClient
+
+    with TestClient(app):
+        assert created
+        assert created[0][1]["socket_connect_timeout"] == 1.0
+        assert created[0][1]["socket_timeout"] == 1.0
+        provider = bound[-1]
+        assert provider() == {"classify": 1, "extract": 2}
+        assert redis_client.keys == ["receipt:classify", "receipt:queue"]
+    assert bound[-1] is None
+    assert redis_client.closed is True

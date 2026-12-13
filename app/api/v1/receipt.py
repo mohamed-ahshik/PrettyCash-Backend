@@ -65,6 +65,7 @@ async def analyze_receipt(
                     mime_type=mime_type,
                     auto_categorize=payload.autoCategorize,
                     categories=[category.model_dump() for category in payload.categories],
+                    enqueued_at=time.time(),
                 )
             )
         except Exception:

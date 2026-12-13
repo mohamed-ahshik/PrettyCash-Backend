@@ -230,6 +230,8 @@ async def test_analyze_receipt_enqueues_category_fields(job_store):
     payload = json.loads(redis_client.lindex("receipt:classify", 0))
     assert payload["auto_categorize"] is True
     assert payload["categories"] == categories
+    assert payload["enqueued_at"] is not None
+    assert payload["queue_entered_at"] is not None
 
 
 async def test_analyze_records_created_and_duplicate(client, metric_value):

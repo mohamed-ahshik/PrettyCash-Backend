@@ -21,11 +21,12 @@ from app.core.metrics import (
     SERVICE_API,
     UNHANDLED_ERRORS_TOTAL,
     VALIDATION_FAILURES_TOTAL,
+    bind_queue_depth,
     package_version,
     set_build_info,
     start_metrics_server,
 )
-from app.queue.redis import CLASSIFY_QUEUE, RedisQueue
+from app.queue.redis import CLASSIFY_QUEUE, EXTRACT_QUEUE, RedisQueue
 from app.services.quota import QuotaService
 from app.services.ratelimit import RedisRateLimiter
 from app.services.revenuecat import RevenueCatClient
@@ -51,11 +52,27 @@ def create_app(
     async def lifespan(app: FastAPI):
         server = start_metrics_server(settings.metrics_port, settings.metrics_addr)
         app.state.metrics_server = server
+        queue_depth_redis = Redis.from_url(
+            settings.redis_url,
+            decode_responses=True,
+            socket_connect_timeout=1.0,
+            socket_timeout=1.0,
+        )
+
+        def queue_depth() -> dict[str, int]:
+            return {
+                "classify": queue_depth_redis.llen(CLASSIFY_QUEUE),
+                "extract": queue_depth_redis.llen(EXTRACT_QUEUE),
+            }
+
+        bind_queue_depth(queue_depth)
         try:
             yield
         finally:
             if server is not None:
                 server.shutdown()
+            bind_queue_depth(None)
+            queue_depth_redis.close()
 
     app = FastAPI(title="PrettyCash Backend", version="0.1.0", lifespan=lifespan)
     set_build_info(SERVICE_API, package_version(), settings.environment)
