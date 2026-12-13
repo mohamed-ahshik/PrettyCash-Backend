@@ -246,3 +246,100 @@ def test_non_google_key_disables_client():
 
     assert client.enabled is False
     assert client.fetch_entitlement("user-1") is None
+
+
+@respx.mock
+def test_5xx_then_success_records_both_attempts(metric_value):
+    respx.get(URL).mock(
+        side_effect=[
+            httpx.Response(500),
+            httpx.Response(200, json=_active_payload()),
+        ]
+    )
+
+    assert RevenueCatClient("goog_live").fetch_entitlement("user-1") is not None
+    assert (
+        metric_value("prettycash_revenuecat_requests_total", {"outcome": "http_5xx"})
+        >= 1
+    )
+    assert (
+        metric_value("prettycash_revenuecat_requests_total", {"outcome": "success"})
+        >= 1
+    )
+
+
+@respx.mock
+def test_invalid_json_records_invalid_response(metric_value):
+    respx.get(URL).mock(return_value=httpx.Response(200, text="not json"))
+
+    assert RevenueCatClient("goog_live").fetch_entitlement("user-1") is None
+    assert (
+        metric_value(
+            "prettycash_revenuecat_requests_total", {"outcome": "invalid_response"}
+        )
+        >= 1
+    )
+
+
+@respx.mock
+def test_404_records_not_found(metric_value):
+    respx.get(URL).mock(return_value=httpx.Response(404))
+
+    assert RevenueCatClient("goog_live").fetch_entitlement("user-1") is not None
+    assert (
+        metric_value("prettycash_revenuecat_requests_total", {"outcome": "not_found"})
+        >= 1
+    )
+
+
+@respx.mock
+def test_401_records_http_4xx(metric_value):
+    respx.get(URL).mock(return_value=httpx.Response(401))
+
+    assert RevenueCatClient("goog_live").fetch_entitlement("user-1") is None
+    assert (
+        metric_value("prettycash_revenuecat_requests_total", {"outcome": "http_4xx"})
+        >= 1
+    )
+
+
+@respx.mock
+def test_empty_entitlement_records_success(metric_value):
+    respx.get(URL).mock(
+        return_value=httpx.Response(201, json={"subscriber": {"entitlements": {}}})
+    )
+
+    assert RevenueCatClient("goog_live").fetch_entitlement("user-1") is not None
+    assert (
+        metric_value("prettycash_revenuecat_requests_total", {"outcome": "success"})
+        >= 1
+    )
+
+
+@respx.mock
+def test_timeout_records_transport_error_per_attempt(metric_value):
+    respx.get(URL).mock(side_effect=httpx.TimeoutException("timeout"))
+    labels = {"outcome": "transport_error"}
+    before = metric_value("prettycash_revenuecat_requests_total", labels) or 0
+
+    assert RevenueCatClient("goog_live").fetch_entitlement("user-1") is None
+
+    assert respx.calls.call_count == 2
+    assert metric_value("prettycash_revenuecat_requests_total", labels) == before + 2
+
+
+@respx.mock
+def test_records_attempt_duration(metric_value):
+    respx.get(URL).mock(return_value=httpx.Response(404))
+    labels = {"outcome": "not_found"}
+    before = (
+        metric_value("prettycash_revenuecat_request_duration_seconds_count", labels)
+        or 0
+    )
+
+    RevenueCatClient("goog_live").fetch_entitlement("user-1")
+
+    assert (
+        metric_value("prettycash_revenuecat_request_duration_seconds_count", labels)
+        == before + 1
+    )
