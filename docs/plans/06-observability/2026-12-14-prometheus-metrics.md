@@ -1100,25 +1100,66 @@ assert callable(analyzer.kwargs["on_llm_call"])
 Add to `tests/test_workers.py`:
 
 ```python
+LLM_MODEL = "gemini/gemini-3.1-flash-lite"
+LLM_LABELS = {"provider": "google", "model": LLM_MODEL}
+
+
 def test_llm_record_feeds_metrics_and_analytics(job_store, metric_value):
     analytics = FakeAnalytics()
     job = Job(job_id="job-llm", image_base64="aGk=", mime_type="image/jpeg")
+    before = metric_value(
+        "prettycash_llm_calls_total",
+        {**LLM_LABELS, "outcome": "success", "error": "none"},
+    ) or 0
     process_job(job, EmittingAnalyzer(), job_store, analytics)
-    assert metric_value("prettycash_llm_calls_total",
-                        {"provider": "google", "model": "gemini/gemini-3.1-flash-lite",
-                         "outcome": "success", "error": "none"}) >= 1
-    assert metric_value("prettycash_llm_tokens_total",
-                        {"provider": "google", "model": "gemini/gemini-3.1-flash-lite",
-                         "kind": "input"}) >= 10
+    after = metric_value(
+        "prettycash_llm_calls_total",
+        {**LLM_LABELS, "outcome": "success", "error": "none"},
+    ) or 0
+    assert after - before == 1
     assert len(analytics.calls) == 1
 
 
 def test_llm_record_metrics_without_analytics(job_store, metric_value):
     job = Job(job_id="job-llm-2", image_base64="aGk=", mime_type="image/jpeg")
+    calls = {**LLM_LABELS, "outcome": "success", "error": "none"}
+    before_calls = metric_value("prettycash_llm_calls_total", calls) or 0
+    before_duration = metric_value(
+        "prettycash_llm_call_duration_seconds_count", {**LLM_LABELS, "outcome": "success"}
+    ) or 0
+    before_input = metric_value(
+        "prettycash_llm_tokens_total", {**LLM_LABELS, "kind": "input"}
+    ) or 0
+    before_output = metric_value(
+        "prettycash_llm_tokens_total", {**LLM_LABELS, "kind": "output"}
+    ) or 0
+    before_total = metric_value(
+        "prettycash_llm_tokens_total", {**LLM_LABELS, "kind": "total"}
+    ) or 0
+    before_cost = metric_value("prettycash_llm_cost_usd_total", LLM_LABELS) or 0
+
     process_job(job, EmittingAnalyzer(), job_store, None)
-    assert metric_value("prettycash_llm_calls_total",
-                        {"provider": "google", "model": "gemini/gemini-3.1-flash-lite",
-                         "outcome": "success", "error": "none"}) >= 1
+
+    assert (metric_value("prettycash_llm_calls_total", calls) or 0) - before_calls == 1
+    assert (
+        metric_value(
+            "prettycash_llm_call_duration_seconds_count",
+            {**LLM_LABELS, "outcome": "success"},
+        )
+        or 0
+    ) - before_duration == 1
+    assert (
+        metric_value("prettycash_llm_tokens_total", {**LLM_LABELS, "kind": "input"}) or 0
+    ) - before_input == 10
+    assert (
+        metric_value("prettycash_llm_tokens_total", {**LLM_LABELS, "kind": "output"}) or 0
+    ) - before_output == 2
+    assert (
+        metric_value("prettycash_llm_tokens_total", {**LLM_LABELS, "kind": "total"}) or 0
+    ) - before_total == 12
+    assert (
+        metric_value("prettycash_llm_cost_usd_total", LLM_LABELS) or 0
+    ) - before_cost == pytest.approx(0.001)
 ```
 
 - [ ] **Step 2: Run the tests to verify they fail**
