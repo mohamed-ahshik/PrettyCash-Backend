@@ -101,10 +101,11 @@ scrape_configs:
 ```
 
 Docker host-port allocation is fail-fast: if a metrics port is already taken, the affected
-container does not start. The deploy workflow therefore runs a preflight check with `ss` for
-`9270`–`9272` before `docker compose down`, so a collision aborts the deploy before any
-downtime, and after `docker compose up --build -d` it checks the API health endpoint plus all
-three `/metrics` endpoints.
+container does not start. The deploy workflow therefore preflights `9270`–`9272` before
+`docker compose down`: ports held by this Compose project's own running stack are allowed
+(`down` frees them), while a foreign Compose project or a non-Compose listener aborts the
+deploy before any downtime. After `docker compose up --build -d` it waits for the API health
+endpoint and checks all three `/metrics` endpoints, retrying each briefly.
 
 `/metrics` is not available on `prettycash.app`: it is not a public API route and there is no
 Cloudflare route for these ports. Only the loopback bindings above serve metrics.

@@ -1362,13 +1362,26 @@ Keep the existing `env_file: .env` and `8000:8000` mapping.
 Before `docker compose down`, add:
 
 ```bash
+PROJECT=$(docker compose config --format json | python3 -c 'import json, sys; print(json.load(sys.stdin)["name"])')
 for port in 9270 9271 9272; do
+  owner=$(docker ps --filter "publish=$port" --format '{{.Label "com.docker.compose.project"}}' | head -n 1)
+  if [ -n "$owner" ]; then
+    if [ "$owner" != "$PROJECT" ]; then
+      echo "Metrics port $port is held by compose project '$owner'; aborting before downtime."
+      exit 1
+    fi
+    continue
+  fi
   if ss -ltn "sport = :$port" | grep -q LISTEN; then
-    echo "Metrics port $port is already in use; aborting before downtime."
+    echo "Metrics port $port is held by a non-Compose process; aborting before downtime."
     exit 1
   fi
 done
 ```
+
+The `owner == PROJECT` branch is important: on a redeploy, the running stack's own
+`docker-proxy` already holds 9270–9272, and `docker compose down` will free them. Only a
+foreign Compose project or a non-Compose process should abort before downtime.
 
 After `docker compose up --build -d`, wait for the API health endpoint and verify each metrics
 endpoint:
@@ -1386,9 +1399,13 @@ if [ "$healthy" -ne 1 ]; then
   echo "API health check failed after deploy."
   exit 1
 fi
-curl -fsS --max-time 2 http://127.0.0.1:9270/metrics >/dev/null
-curl -fsS --max-time 2 http://127.0.0.1:9271/metrics >/dev/null
-curl -fsS --max-time 2 http://127.0.0.1:9272/metrics >/dev/null
+for port in 9270 9271 9272; do
+  if ! curl -fsS --retry 10 --retry-connrefused --retry-delay 1 --max-time 2 \
+    "http://127.0.0.1:$port/metrics" >/dev/null; then
+    echo "Metrics endpoint $port did not come up after deploy."
+    exit 1
+  fi
+done
 ```
 
 - [ ] **Step 3: Update the README**
