@@ -13,7 +13,7 @@ tags:
 Architecture: [[ARCHITECTURE]] · Agent rules: [[AGENT]] · Specs: [[SPECS]]
 
 Plans are grouped by the same architecture section as the spec they implement. Folders use the
-same `01-`, `02-`, `03-` order as specs. Execute plans in the order listed in [[ARCHITECTURE]].
+same `01-` through `06-` order as specs. Execute plans in the order listed in [[ARCHITECTURE]].
 
 ## Sections
 

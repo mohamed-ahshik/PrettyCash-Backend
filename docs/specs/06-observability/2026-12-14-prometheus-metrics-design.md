@@ -1,7 +1,7 @@
 ---
 title: "Prometheus Metrics for the Backend"
 type: spec
-status: approved
+status: implemented
 date: 2026-12-14
 section: observability
 tags:
@@ -15,8 +15,8 @@ tags:
 # PrettyCash Backend — Prometheus Metrics (Design)
 
 **Date:** 2026-12-14
-**Status:** Approved 2026-12-14
-**Implementation status:** Not implemented.
+**Status:** Implemented 2026-12-14
+**Implementation status:** Implemented 2026-12-14; manual Pi rollout checklist pending.
 
 ---
 
@@ -85,7 +85,7 @@ The host is monitored (`node_exporter` + Prometheus), but the backend is opaque:
 - No RevenueCat or Supabase call latency/error visibility.
 - No process metrics for the API or either worker.
 
-`ARCHITECTURE.md` already records "No general application metrics/dashboards" as known debt.
+`ARCHITECTURE.md` previously recorded "No general application metrics/dashboards" as known debt.
 
 ## 2. Goals
 
@@ -444,9 +444,16 @@ from `on_llm_call=None` to a callable.
   `docker compose -f docker-compose.yaml config -q` (the Compose file is at the repository
   root; the architecture note's `docker/compose.yaml` reference is stale and is corrected as
   part of the docs update).
-- Manual rollout check: rebuild, `curl 127.0.0.1:9270/metrics` (and 9271/9272), confirm the
-  response is PrettyCash metrics and not `node_exporter`, confirm all three Prometheus targets
-  are `UP`, then run a scan and watch queue/job/LLM series change.
+- Manual rollout checklist (not automated coverage; run on the Pi):
+  1. Rebuild and start the stack on the Pi.
+  2. Confirm `curl 127.0.0.1:9270/metrics` returns `prettycash_*` metrics and not
+     `node_exporter`; repeat for `9271` and `9272`.
+  3. Confirm Prometheus marks `prettycash-api`, `prettycash-classifier`, and
+     `prettycash-worker` as `UP`.
+  4. Run one scan and confirm queue depth, job outcomes, queue wait, e2e latency, and LLM series
+     change.
+  5. Confirm `GET https://prettycash.app/metrics` is not served by the API (404/Cloudflare,
+     never a metrics payload).
 
 ## 7. Rollout
 

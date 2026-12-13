@@ -1,7 +1,7 @@
 ---
 title: "Prometheus Metrics Implementation"
 type: plan
-status: in-progress
+status: implemented
 date: 2026-12-14
 section: observability
 tags:
@@ -13,6 +13,9 @@ tags:
 ---
 
 # Prometheus Metrics — Implementation Plan
+
+**Status:** Implemented 2026-12-14; manual Pi rollout checklist pending (not automated
+coverage).
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
@@ -62,12 +65,12 @@ tags:
 - Produces: the approved spec, plan MOC, and architecture/config entries every later task assumes.
 - No code interfaces.
 
-- [ ] **Step 1: Mark the spec approved**
+- [x] **Step 1: Mark the spec approved**
 
 Change the spec frontmatter `status: in-progress` to `status: approved` and the body status line to
 `**Status:** Approved 2026-12-14`.
 
-- [ ] **Step 2: Update `ARCHITECTURE.md` for the approved target**
+- [x] **Step 2: Update `ARCHITECTURE.md` for the approved target**
 
 Add or update:
 - §3/§4: the metrics listeners and `prometheus-client` as an approved target.
@@ -85,14 +88,14 @@ Add or update:
 
 Do not add the change-log row yet; Task 11 adds it after implementation.
 
-- [ ] **Step 3: Create the plan MOC and update the plan index**
+- [x] **Step 3: Create the plan MOC and update the plan index**
 
 Create `docs/plans/06-observability/OBSERVABILITY-PLANS.md` with frontmatter
 (`title: Observability Plans`, `type: moc`, `status: active`, `section: observability`) and a
 link to `[[2026-12-14-prometheus-metrics|Prometheus Metrics]]`. Add the `06-observability/`
 row to `docs/plans/PLANS.md`.
 
-- [ ] **Step 4: Add the config placeholders and refresh AGENT's section list**
+- [x] **Step 4: Add the config placeholders and refresh AGENT's section list**
 
 Append to `.env.example`:
 
@@ -103,7 +106,7 @@ METRICS_ADDR=127.0.0.1
 
 Add `05-subscriptions` and `06-observability` to `AGENT.md` §6's current-sections list.
 
-- [ ] **Step 5: Verify and commit**
+- [x] **Step 5: Verify and commit**
 
 Run:
 
@@ -168,7 +171,7 @@ git commit -m "docs: approve prometheus metrics design"
 - Produces every metric object named in spec §5.3-§5.9.
 - Settings gains `metrics_port: int` and `metrics_addr: str`.
 
-- [ ] **Step 1: Add the dependency**
+- [x] **Step 1: Add the dependency**
 
 Run:
 
@@ -178,7 +181,7 @@ uv add "prometheus-client>=0.21"
 
 Expected: `pyproject.toml` and `uv.lock` update; `uv run python -c "import prometheus_client"` succeeds.
 
-- [ ] **Step 2: Write the failing settings and helper tests**
+- [x] **Step 2: Write the failing settings and helper tests**
 
 Add to `tests/test_core.py`:
 
@@ -241,7 +244,7 @@ def test_arbitrary_method_is_normalized():
     assert normalize_method("get") == "GET"
 ```
 
-- [ ] **Step 3: Run the tests to verify they fail**
+- [x] **Step 3: Run the tests to verify they fail**
 
 Run:
 
@@ -251,7 +254,7 @@ uv run pytest tests/test_core.py::test_metrics_settings_defaults tests/test_metr
 
 Expected: FAIL because the settings fields and metrics module do not exist.
 
-- [ ] **Step 4: Implement settings and `app/core/metrics.py`**
+- [x] **Step 4: Implement settings and `app/core/metrics.py`**
 
 Add to `Settings`:
 
@@ -285,7 +288,7 @@ listed in the spec. Implement:
   `prettycash_job_requests_total`; do not use a private `_NoCreatedCounter` or any
   `prometheus_client.metrics_core` internal.
 
-- [ ] **Step 5: Run the tests to verify they pass**
+- [x] **Step 5: Run the tests to verify they pass**
 
 Run:
 
@@ -296,7 +299,7 @@ uv run ruff check app/core tests/test_metrics.py tests/test_core.py
 
 Expected: PASS and clean lint.
 
-- [ ] **Step 6: Commit**
+- [x] **Step 6: Commit**
 
 ```bash
 git add pyproject.toml uv.lock app/core/config.py app/core/metrics.py tests/test_core.py tests/test_metrics.py tests/conftest.py
@@ -326,7 +329,7 @@ git commit -m "feat: add prometheus metric foundation"
       async def __call__(self, scope, receive, send) -> None: ...
   ```
 
-- [ ] **Step 1: Write the failing middleware tests**
+- [x] **Step 1: Write the failing middleware tests**
 
 Use the `metric_value` fixture added to `tests/conftest.py` in Task 2. Add
 `import httpx`, `import pytest`, and
@@ -407,7 +410,7 @@ async def test_cancellation_is_not_counted(metric_value):
     assert (metric_value("prettycash_http_requests_total", labels) or 0) == before
 ```
 
-- [ ] **Step 2: Run the tests to verify they fail**
+- [x] **Step 2: Run the tests to verify they fail**
 
 Run:
 
@@ -417,7 +420,7 @@ uv run pytest tests/test_metrics.py -v
 
 Expected: FAIL because the middleware and resolver do not exist.
 
-- [ ] **Step 3: Implement the resolver and middleware**
+- [x] **Step 3: Implement the resolver and middleware**
 
 Implement `RouteTemplateResolver`:
 
@@ -442,7 +445,7 @@ Implement `MetricsMiddleware` as pure ASGI:
 - On success, record the captured status and `status_class` (`1xx`..`5xx`).
 - Use `normalize_method` and `resolver.label(scope)`.
 
-- [ ] **Step 4: Wire `app/main.py`**
+- [x] **Step 4: Wire `app/main.py`**
 
 - Add `metrics_port`/`metrics_addr` wiring through a FastAPI lifespan:
   - `server = start_metrics_server(...)`; store in `app.state.metrics_server`.
@@ -455,7 +458,7 @@ Implement `MetricsMiddleware` as pure ASGI:
   `prettycash_unhandled_errors_total` in the generic handler.
 - Keep `GET /metrics` unregistered; the public app must return 404.
 
-- [ ] **Step 5: Add the lifespan test**
+- [x] **Step 5: Add the lifespan test**
 
 Add to `tests/test_metrics.py`:
 
@@ -483,7 +486,7 @@ def test_lifespan_starts_and_stops_metrics_server(settings, monkeypatch):
 
 Use the same `settings` shape as `tests/conftest.py`; import `fakeredis`.
 
-- [ ] **Step 6: Run the tests and commit**
+- [x] **Step 6: Run the tests and commit**
 
 Run:
 
@@ -512,7 +515,7 @@ git commit -m "feat: add HTTP metrics middleware"
 - Produces: `prettycash_job_requests_total`, `prettycash_image_processing_seconds`,
   `prettycash_enqueue_errors_total`.
 
-- [ ] **Step 1: Write the failing tests**
+- [x] **Step 1: Write the failing tests**
 
 Extend `tests/test_api_receipt.py` using its existing `_payload()` and `AUTH` helpers. Add
 `import pytest` to that module:
@@ -554,7 +557,7 @@ async def test_enqueue_failure_records_error(client, metric_value, monkeypatch):
     ) >= 1
 ```
 
-- [ ] **Step 2: Run the tests to verify they fail**
+- [x] **Step 2: Run the tests to verify they fail**
 
 Run:
 
@@ -564,7 +567,7 @@ uv run pytest tests/test_api_receipt.py -v
 
 Expected: FAIL because the counters are not recorded.
 
-- [ ] **Step 3: Implement the metrics**
+- [x] **Step 3: Implement the metrics**
 
 In `analyze_receipt`:
 
@@ -576,7 +579,7 @@ In `analyze_receipt`:
 
 Do not change responses or status codes.
 
-- [ ] **Step 4: Run the tests and commit**
+- [x] **Step 4: Run the tests and commit**
 
 ```bash
 uv run pytest tests/test_api_receipt.py tests/test_metrics.py -v
@@ -601,7 +604,7 @@ git commit -m "feat: add API operation metrics"
 - Produces: `prettycash_supabase_operations_total`,
   `prettycash_supabase_operation_duration_seconds`, and webhook event outcomes.
 
-- [ ] **Step 1: Write the failing tests**
+- [x] **Step 1: Write the failing tests**
 
 In `tests/test_store.py`, add the `metric_value` fixture parameter and:
 
@@ -739,7 +742,7 @@ async def test_webhook_update_error_records_error(metric_value):
     ) >= 1
 ```
 
-- [ ] **Step 2: Run the tests to verify they fail**
+- [x] **Step 2: Run the tests to verify they fail**
 
 ```bash
 uv run pytest tests/test_store.py tests/test_billing.py tests/test_quota.py -v
@@ -747,7 +750,7 @@ uv run pytest tests/test_store.py tests/test_billing.py tests/test_quota.py -v
 
 Expected: FAIL because the metrics and outcomes are absent.
 
-- [ ] **Step 3: Instrument the Supabase call sites**
+- [x] **Step 3: Instrument the Supabase call sites**
 
 Wrap each actual Supabase call, not composite methods:
 
@@ -764,7 +767,7 @@ Wrap each actual Supabase call, not composite methods:
 - `revenuecat_webhook`: wrap `profiles` update in `track_supabase("profiles.webhook_update")`;
   if `response.data` is empty set `op.outcome = "no_profile"`.
 
-- [ ] **Step 4: Instrument webhook events**
+- [x] **Step 4: Instrument webhook events**
 
 In `revenuecat_webhook`:
 
@@ -776,7 +779,7 @@ In `revenuecat_webhook`:
   `outcome="no_profile"` when empty.
 - Update exception: known type, `outcome="error"` then re-raise.
 
-- [ ] **Step 5: Run the tests and commit**
+- [x] **Step 5: Run the tests and commit**
 
 ```bash
 uv run pytest tests/test_store.py tests/test_billing.py tests/test_quota.py tests/test_metrics.py -v
@@ -801,7 +804,7 @@ git commit -m "feat: add supabase and webhook metrics"
   `prettycash_queue_depth`, `prettycash_redis_up`,
   `prettycash_queue_depth_read_errors_total`.
 
-- [ ] **Step 1: Write the failing tests**
+- [x] **Step 1: Write the failing tests**
 
 Add to `tests/test_queue.py`:
 
@@ -855,7 +858,7 @@ def test_queue_depth_provider_error_sets_up_zero(metric_value):
         bind_queue_depth(None)
 ```
 
-- [ ] **Step 2: Run the tests to verify they fail**
+- [x] **Step 2: Run the tests to verify they fail**
 
 ```bash
 uv run pytest tests/test_queue.py tests/test_metrics.py -v
@@ -863,7 +866,7 @@ uv run pytest tests/test_queue.py tests/test_metrics.py -v
 
 Expected: FAIL because `enqueued_at` and the binding do not exist.
 
-- [ ] **Step 3: Implement the queue field and gauges**
+- [x] **Step 3: Implement the queue field and gauges**
 
 - Add `enqueued_at: float | None = None` and `queue_entered_at: float | None = None` to
   `Job`.
@@ -876,7 +879,7 @@ Expected: FAIL because `enqueued_at` and the binding do not exist.
 - `bind_queue_depth` owns the 1-second snapshot cache, `prettycash_redis_up`, and the
   read-error counter from Task 2.
 
-- [ ] **Step 4: Run the tests and commit**
+- [x] **Step 4: Run the tests and commit**
 
 ```bash
 uv run pytest tests/test_queue.py tests/test_metrics.py tests/test_api_receipt.py -v
@@ -901,7 +904,7 @@ git commit -m "feat: expose queue depth and enqueue timestamps"
   `prettycash_classifier_noul`, `prettycash_classifier_fallbacks_total`,
   `prettycash_worker_last_activity_timestamp_seconds`, `prettycash_dequeue_errors_total`.
 
-- [ ] **Step 1: Write the failing worker tests**
+- [x] **Step 1: Write the failing worker tests**
 
 Add to `tests/test_workers.py` (use the `metric_value` helper):
 
@@ -1010,7 +1013,7 @@ def test_worker_heartbeat_updates_on_empty_poll(job_store, metric_value):
 Import `threading`, `SyncQueue`, and `run_worker` in that module (and `pytest`, `time`
 where the snippets need them).
 
-- [ ] **Step 2: Run the tests to verify they fail**
+- [x] **Step 2: Run the tests to verify they fail**
 
 ```bash
 uv run pytest tests/test_workers.py tests/test_workers_classifier.py -v
@@ -1018,7 +1021,7 @@ uv run pytest tests/test_workers.py tests/test_workers_classifier.py -v
 
 Expected: FAIL because the metrics are not recorded.
 
-- [ ] **Step 3: Instrument the extractor worker**
+- [x] **Step 3: Instrument the extractor worker**
 
 In `process_job`:
 
@@ -1034,7 +1037,7 @@ In `process_job`:
 - Use one helper to record `jobs_total`, processing duration, and e2e exactly once per
   attempt.
 
-- [ ] **Step 4: Instrument the classifier worker**
+- [x] **Step 4: Instrument the classifier worker**
 
 - Wrap `mark_processing`; on exception record `start_failed` plus duration and re-raise.
 - Record queue wait and duration as above.
@@ -1050,7 +1053,7 @@ In `process_job`:
 - Record e2e latency for `rejected` and `write_failed`; `forwarded` does not end the job, so
   the extractor records its e2e sample later.
 
-- [ ] **Step 5: Add listeners, heartbeats, and dequeue errors**
+- [x] **Step 5: Add listeners, heartbeats, and dequeue errors**
 
 In both worker `main()` functions, before `run_worker`:
 
@@ -1067,7 +1070,7 @@ In both `run_worker` loops:
 - On `queue.dequeue()` exceptions increment `prettycash_dequeue_errors_total{stage}` before
   the existing log/sleep behavior.
 
-- [ ] **Step 6: Run the tests and commit**
+- [x] **Step 6: Run the tests and commit**
 
 ```bash
 uv run pytest tests/test_workers.py tests/test_workers_classifier.py tests/test_metrics.py -v
@@ -1089,7 +1092,7 @@ git commit -m "feat: add worker job and liveness metrics"
 - Consumes: `record_llm_call`.
 - Produces: `make_on_llm_call(...)` used by both workers; LLM metrics from spec §5.7.
 
-- [ ] **Step 1: Write the failing tests**
+- [x] **Step 1: Write the failing tests**
 
 Update `test_process_job_passes_category_fields` to expect a callable:
 
@@ -1162,7 +1165,7 @@ def test_llm_record_metrics_without_analytics(job_store, metric_value):
     ) - before_cost == pytest.approx(0.001)
 ```
 
-- [ ] **Step 2: Run the tests to verify they fail**
+- [x] **Step 2: Run the tests to verify they fail**
 
 ```bash
 uv run pytest tests/test_workers.py -v
@@ -1170,7 +1173,7 @@ uv run pytest tests/test_workers.py -v
 
 Expected: FAIL because the callback is still `None` when analytics is absent and no metrics are recorded.
 
-- [ ] **Step 3: Add the shared callback factory**
+- [x] **Step 3: Add the shared callback factory**
 
 In `app/services/analytics.py`, add:
 
@@ -1208,12 +1211,12 @@ def make_on_llm_call(
 
 Keep the existing analytics failure isolation. `record_llm_call` must not raise.
 
-- [ ] **Step 4: Use the factory in both workers**
+- [x] **Step 4: Use the factory in both workers**
 
 Replace the conditional callback construction with `make_on_llm_call(...)` for every job,
 regardless of whether analytics is enabled.
 
-- [ ] **Step 5: Run the tests and commit**
+- [x] **Step 5: Run the tests and commit**
 
 ```bash
 uv run pytest tests/test_workers.py tests/test_workers_classifier.py tests/test_metrics.py -v
@@ -1235,7 +1238,7 @@ git commit -m "feat: add LLM call metrics"
 - Produces: `prettycash_revenuecat_requests_total`,
   `prettycash_revenuecat_request_duration_seconds` with per-attempt outcomes.
 
-- [ ] **Step 1: Write the failing tests**
+- [x] **Step 1: Write the failing tests**
 
 Add to `tests/test_revenuecat.py`, with a small delta helper so each test is independent of
 process-global counter state:
@@ -1298,7 +1301,7 @@ def test_empty_entitlement_records_success(metric_value):
     assert _outcome_count(metric_value, "success") - before == 1
 ```
 
-- [ ] **Step 2: Run the tests to verify they fail**
+- [x] **Step 2: Run the tests to verify they fail**
 
 ```bash
 uv run pytest tests/test_revenuecat.py -v
@@ -1306,7 +1309,7 @@ uv run pytest tests/test_revenuecat.py -v
 
 Expected: FAIL because no metrics are recorded.
 
-- [ ] **Step 3: Implement per-attempt metrics**
+- [x] **Step 3: Implement per-attempt metrics**
 
 Add a small `_observe(outcome, started)` helper in `fetch_entitlement` that increments the
 counter and observes the duration. Call it in each branch:
@@ -1320,7 +1323,7 @@ counter and observes the duration. Call it in each branch:
 
 Do not change return values, retry counts, or timeouts.
 
-- [ ] **Step 4: Run the tests and commit**
+- [x] **Step 4: Run the tests and commit**
 
 ```bash
 uv run pytest tests/test_revenuecat.py tests/test_quota.py -v
@@ -1343,7 +1346,7 @@ git commit -m "feat: add RevenueCat call metrics"
 - Consumes: `METRICS_PORT`, `METRICS_ADDR`, ports `9270-9272`.
 - Produces: a deployable stack with loopback-only metrics.
 
-- [ ] **Step 1: Update Compose**
+- [x] **Step 1: Update Compose**
 
 For each service add:
 
@@ -1357,7 +1360,7 @@ For each service add:
 
 Keep the existing `env_file: .env` and `8000:8000` mapping.
 
-- [ ] **Step 2: Add the deploy preflight and health checks**
+- [x] **Step 2: Add the deploy preflight and health checks**
 
 Before `docker compose down`, add:
 
@@ -1408,7 +1411,7 @@ for port in 9270 9271 9272; do
 done
 ```
 
-- [ ] **Step 3: Update the README**
+- [x] **Step 3: Update the README**
 
 Document:
 - the three ports and loopback binding;
@@ -1417,7 +1420,7 @@ Document:
 - that Docker host-port allocation is fail-fast and the deploy preflight runs first;
 - that `/metrics` is not available on `prettycash.app`.
 
-- [ ] **Step 4: Verify and commit**
+- [x] **Step 4: Verify and commit**
 
 ```bash
 docker compose -f docker-compose.yaml config -q
@@ -1446,7 +1449,7 @@ Manual verification (not automated): rebuild on the Pi and confirm all three tar
 **Interfaces:**
 - No new code interfaces.
 
-- [ ] **Step 1: Move the change into the current runtime**
+- [x] **Step 1: Move the change into the current runtime**
 
 In `ARCHITECTURE.md`:
 - move the metrics listener/instrumentation from the approved target to §3 current runtime;
@@ -1454,12 +1457,12 @@ In `ARCHITECTURE.md`:
 - remove the "No general application metrics/dashboards" debt row;
 - append a §18 change-log row dated 2026-12-14 referencing this spec/plan.
 
-- [ ] **Step 2: Mark the documents implemented**
+- [x] **Step 2: Mark the documents implemented**
 
 Set the spec and plan frontmatter/status lines to `implemented`, and update the MOCs/indices
 with the final status.
 
-- [ ] **Step 3: Run the full verification**
+- [x] **Step 3: Run the full verification**
 
 ```bash
 uv run pytest
@@ -1470,14 +1473,14 @@ git diff --check
 
 Expected: all tests pass, ruff is clean, Compose config is valid, and no whitespace errors.
 
-- [ ] **Step 4: Commit**
+- [x] **Step 4: Commit**
 
 ```bash
 git add docs
 git commit -m "docs: record implemented prometheus metrics"
 ```
 
-- [ ] **Step 5: Capture the manual rollout checklist**
+- [x] **Step 5: Capture the manual rollout checklist (manual, not automated coverage)**
 
 Record in the plan/spec, not as automated coverage:
 
@@ -1490,3 +1493,6 @@ Record in the plan/spec, not as automated coverage:
    change.
 5. Confirm `GET https://prettycash.app/metrics` is not served by the API (404/Cloudflare,
    never a metrics payload).
+
+Executing this checklist on the Pi is manual and is not automated coverage. It was not run as part
+of the repository implementation task; the checklist is recorded here for rollout.
