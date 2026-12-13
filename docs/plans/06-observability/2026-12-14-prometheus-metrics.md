@@ -309,7 +309,7 @@ git commit -m "feat: add prometheus metric foundation"
 
 **Interfaces:**
 - Consumes: Task 2 metric objects, `normalize_method`, `start_metrics_server`,
-  `bind_queue_depth`, `set_build_info`.
+  `set_build_info`.
 - Produces:
   ```python
   class RouteTemplateResolver:
@@ -323,8 +323,10 @@ git commit -m "feat: add prometheus metric foundation"
 
 - [ ] **Step 1: Write the failing middleware tests**
 
-Use the `metric_value` fixture added to `tests/conftest.py` in Task 2. Add tests that create
-the app with the existing `client` fixture and assert deltas:
+Use the `metric_value` fixture added to `tests/conftest.py` in Task 2. Add
+`import httpx`, `import pytest`, and
+`from prometheus_client import generate_latest` to `tests/test_metrics.py`. Add tests that
+create the app with the existing `client` fixture and assert deltas:
 
 ```python
 async def test_health_uses_full_route_template(client, metric_value):
@@ -439,10 +441,8 @@ Implement `MetricsMiddleware` as pure ASGI:
 
 - Add `metrics_port`/`metrics_addr` wiring through a FastAPI lifespan:
   - `server = start_metrics_server(...)`; store in `app.state.metrics_server`.
-  - When the port is non-zero, create a dedicated Redis client with
-    `socket_timeout=1, socket_connect_timeout=1, decode_responses=True` and bind a provider
-    returning `{"classify": <llen>, "extract": <llen>}` using `CLASSIFY_QUEUE`/`EXTRACT_QUEUE`.
-  - Shut the server down, close the Redis client, and `bind_queue_depth(None)` in teardown.
+  - Shut the server down in teardown.
+  - Task 6 adds the dedicated Redis client and queue-depth binding to this same lifespan.
 - Call `set_build_info(SERVICE_API, package_version(), settings.environment)` in `create_app`.
 - Add `MetricsMiddleware` after the routers are included so the resolver sees them.
 - Increment `prettycash_api_errors_total{code=...}` in the `AppError` handler,
@@ -509,7 +509,8 @@ git commit -m "feat: add HTTP metrics middleware"
 
 - [ ] **Step 1: Write the failing tests**
 
-Extend `tests/test_api_receipt.py` using its existing `_payload()` and `AUTH` helpers:
+Extend `tests/test_api_receipt.py` using its existing `_payload()` and `AUTH` helpers. Add
+`import pytest` to that module:
 
 ```python
 async def test_analyze_records_created_and_duplicate(client, metric_value):
@@ -685,6 +686,51 @@ async def test_webhook_invalid_json_records_invalid(metric_value):
     assert metric_value(
         "prettycash_revenuecat_webhook_events_total",
         {"type": "none", "outcome": "invalid"},
+    ) >= 1
+
+
+async def test_webhook_unknown_type_records_ignored(metric_value):
+    async with await _client(_settings(), FakeSupabase()) as client:
+        response = await _post_webhook(client, "BILLING_ISSUE")
+    assert response.status_code == 204
+    assert metric_value(
+        "prettycash_revenuecat_webhook_events_total",
+        {"type": "other", "outcome": "ignored"},
+    ) >= 1
+
+
+async def test_webhook_missing_user_records_ignored(metric_value):
+    async with await _client(_settings(), FakeSupabase()) as client:
+        response = await client.post(
+            "/api/v1/billing/revenuecat/webhook",
+            headers={"Authorization": "Bearer secret"},
+            json={"event": {"type": "RENEWAL"}},
+        )
+    assert response.status_code == 204
+    assert metric_value(
+        "prettycash_revenuecat_webhook_events_total",
+        {"type": "RENEWAL", "outcome": "ignored"},
+    ) >= 1
+
+
+class FailingTable(FakeTable):
+    def execute(self):
+        raise RuntimeError("db down")
+
+
+class FailingSupabase(FakeSupabase):
+    def __init__(self):
+        super().__init__()
+        self.table_obj = FailingTable()
+
+
+async def test_webhook_update_error_records_error(metric_value):
+    async with await _client(_settings(), FailingSupabase()) as client:
+        with pytest.raises(RuntimeError):
+            await _post_webhook(client, "RENEWAL")
+    assert metric_value(
+        "prettycash_revenuecat_webhook_events_total",
+        {"type": "RENEWAL", "outcome": "error"},
     ) >= 1
 ```
 
@@ -956,7 +1002,8 @@ def test_worker_heartbeat_updates_on_empty_poll(job_store, metric_value):
     ) > 0
 ```
 
-Import `threading`, `SyncQueue`, and `run_worker` in that module.
+Import `threading`, `SyncQueue`, and `run_worker` in that module (and `pytest`, `time`
+where the snippets need them).
 
 - [ ] **Step 2: Run the tests to verify they fail**
 
