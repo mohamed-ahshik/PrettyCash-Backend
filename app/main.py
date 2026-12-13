@@ -23,6 +23,7 @@ from app.core.metrics import (
     VALIDATION_FAILURES_TOTAL,
     bind_queue_depth,
     package_version,
+    safe_record,
     set_build_info,
     start_metrics_server,
 )
@@ -115,7 +116,7 @@ def create_app(
 
     @app.exception_handler(AppError)
     async def app_error_handler(request: Request, exc: AppError) -> JSONResponse:
-        API_ERRORS_TOTAL.labels(code=exc.code.value).inc()
+        safe_record(lambda: API_ERRORS_TOTAL.labels(code=exc.code.value).inc())
         message = exc.default_message if exc.code == ErrorCode.INTERNAL else exc.message
         return JSONResponse(
             status_code=exc.status_code,
@@ -126,7 +127,7 @@ def create_app(
     async def request_validation_error_handler(
         request: Request, exc: RequestValidationError
     ) -> JSONResponse:
-        VALIDATION_FAILURES_TOTAL.inc()
+        safe_record(lambda: VALIDATION_FAILURES_TOTAL.inc())
         return JSONResponse(
             status_code=422,
             content={
@@ -146,7 +147,7 @@ def create_app(
 
     @app.exception_handler(Exception)
     async def unhandled_error_handler(request: Request, exc: Exception) -> JSONResponse:
-        UNHANDLED_ERRORS_TOTAL.inc()
+        safe_record(lambda: UNHANDLED_ERRORS_TOTAL.inc())
         logging.getLogger(__name__).exception("Unhandled error", exc_info=exc)
         internal = InternalError()
         return JSONResponse(

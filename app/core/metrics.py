@@ -288,6 +288,18 @@ def normalize_error(error: str | None) -> str:
     return error if error in _KNOWN_ERRORS else "other"
 
 
+def safe_record(operation: Callable[[], Any]) -> None:
+    """Run one metric recording operation, logging and swallowing failures.
+
+    Metric recording must never change request behavior (spec §5.11), so API
+    call sites use this helper instead of touching metric objects directly.
+    """
+    try:
+        operation()
+    except Exception:
+        logger.warning("Failed to record metrics; continuing", exc_info=True)
+
+
 def record_llm_call(
     *,
     provider: str,

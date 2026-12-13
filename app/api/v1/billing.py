@@ -7,10 +7,18 @@ from starlette.concurrency import run_in_threadpool
 
 from app.api.deps import require_user
 from app.core.errors import UnauthorizedError
-from app.core.metrics import REVENUECAT_WEBHOOK_EVENTS_TOTAL, track_supabase
+from app.core.metrics import REVENUECAT_WEBHOOK_EVENTS_TOTAL, safe_record, track_supabase
 from app.services.quota import Entitlement
 
 router = APIRouter(prefix="/billing")
+
+
+def _record_webhook_event(metric_type: str, outcome: str) -> None:
+    safe_record(
+        lambda: REVENUECAT_WEBHOOK_EVENTS_TOTAL.labels(
+            type=metric_type, outcome=outcome
+        ).inc()
+    )
 
 
 def _entitlement_payload(entitlement: Entitlement) -> dict[str, Any]:
@@ -40,15 +48,13 @@ async def revenuecat_webhook(
     if not expected or not authorization or not secrets.compare_digest(
         authorization, f"Bearer {expected}"
     ):
-        REVENUECAT_WEBHOOK_EVENTS_TOTAL.labels(
-            type="none", outcome="unauthorized"
-        ).inc()
+        _record_webhook_event("none", "unauthorized")
         raise UnauthorizedError("Invalid RevenueCat webhook authorization")
 
     try:
         payload = await request.json()
     except ValueError:
-        REVENUECAT_WEBHOOK_EVENTS_TOTAL.labels(type="none", outcome="invalid").inc()
+        _record_webhook_event("none", "invalid")
         raise
 
     active_events = {"INITIAL_PURCHASE", "RENEWAL", "UNCANCELLATION", "PRODUCT_CHANGE"}
@@ -57,12 +63,14 @@ async def revenuecat_webhook(
 
     event = payload.get("event") or {}
     event_type = event.get("type")
-    metric_type = event_type if event_type in known_events else "other"
+    metric_type = (
+        event_type
+        if isinstance(event_type, str) and event_type in known_events
+        else "other"
+    )
     user_id = event.get("app_user_id") or event.get("original_app_user_id")
     if not user_id:
-        REVENUECAT_WEBHOOK_EVENTS_TOTAL.labels(
-            type=metric_type, outcome="ignored"
-        ).inc()
+        _record_webhook_event(metric_type, "ignored")
         return
 
     expiration_ms = event.get("expiration_at_ms")
@@ -94,9 +102,7 @@ async def revenuecat_webhook(
             "pro_source": "revenuecat",
         }
     else:
-        REVENUECAT_WEBHOOK_EVENTS_TOTAL.labels(
-            type="other", outcome="ignored"
-        ).inc()
+        _record_webhook_event("other", "ignored")
         return
 
     patch["pro_synced_at"] = datetime.now(UTC).isoformat()
@@ -109,10 +115,8 @@ async def revenuecat_webhook(
             if not getattr(response, "data", None):
                 operation.outcome = "no_profile"
     except Exception:
-        REVENUECAT_WEBHOOK_EVENTS_TOTAL.labels(
-            type=metric_type, outcome="error"
-        ).inc()
+        _record_webhook_event(metric_type, "error")
         raise
 
     outcome = "applied" if getattr(response, "data", None) else "no_profile"
-    REVENUECAT_WEBHOOK_EVENTS_TOTAL.labels(type=metric_type, outcome=outcome).inc()
+    _record_webhook_event(metric_type, outcome)

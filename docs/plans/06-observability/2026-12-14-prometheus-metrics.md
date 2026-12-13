@@ -1365,6 +1365,7 @@ Keep the existing `env_file: .env` and `8000:8000` mapping.
 Before `docker compose down`, add:
 
 ```bash
+command -v ss >/dev/null 2>&1 || { echo "ss is required for the metrics port preflight"; exit 1; }
 PROJECT=$(docker compose config --format json | python3 -c 'import json, sys; print(json.load(sys.stdin)["name"])')
 for port in 9270 9271 9272; do
   owner=$(docker ps --filter "publish=$port" --format '{{.Label "com.docker.compose.project"}}' | head -n 1)
@@ -1403,8 +1404,15 @@ if [ "$healthy" -ne 1 ]; then
   exit 1
 fi
 for port in 9270 9271 9272; do
-  if ! curl -fsS --retry 10 --retry-connrefused --retry-delay 1 --max-time 2 \
-    "http://127.0.0.1:$port/metrics" >/dev/null; then
+  metrics_ready=0
+  for attempt in $(seq 1 10); do
+    if curl -fsS --max-time 2 "http://127.0.0.1:$port/metrics" >/dev/null; then
+      metrics_ready=1
+      break
+    fi
+    sleep 1
+  done
+  if [ "$metrics_ready" -ne 1 ]; then
     echo "Metrics endpoint $port did not come up after deploy."
     exit 1
   fi

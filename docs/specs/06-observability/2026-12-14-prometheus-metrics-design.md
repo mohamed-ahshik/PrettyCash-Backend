@@ -393,9 +393,9 @@ from `on_llm_call=None` to a callable.
 
 ## 6. Testing
 
-- New `tests/test_metrics.py` parses `prometheus_client.generate_latest()` with
-  `text_string_to_metric_families` and uses before/after deltas because the default registry
-  is process-global.
+- New `tests/test_metrics.py` checks `prometheus_client.generate_latest()` output as text for
+  exported names/labels and uses `REGISTRY.get_sample_value(...)` with before/after deltas
+  because the default registry is process-global.
 - Tests create apps with `fakeredis` and re-bind the queue provider in each test so no test
   can scrape the real Redis client created by another fixture.
 - API tests:

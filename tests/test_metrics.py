@@ -10,7 +10,9 @@ import pytest
 from prometheus_client import generate_latest
 from supabase_auth.errors import AuthApiError
 
+import app.api.middleware as middleware_module
 import app.core.metrics as metrics_module
+import app.main as main_module
 from app.api.deps import require_user
 from app.core.errors import UnauthorizedError
 from app.core.metrics import (
@@ -351,16 +353,109 @@ async def test_job_route_never_contains_the_raw_id(client):
     assert "abc123" not in text
 
 
-async def test_docs_static_404_and_405_labels(client):
+async def test_docs_static_404_and_405_labels(client, metric_value):
+    not_found_before = metric_value(
+        "prettycash_http_requests_total",
+        {"method": "GET", "route": "unmatched", "status": "404"},
+    ) or 0
+    method_not_allowed_before = metric_value(
+        "prettycash_http_requests_total",
+        {"method": "POST", "route": "/api/v1/health", "status": "405"},
+    ) or 0
+
     await client.get("/docs")
-    await client.post("/api/v1/health")
+    method_not_allowed = await client.post("/api/v1/health")
     await client.get("/delete-account/assets/delete-account.css")
     await client.get("/nope")
+
+    assert method_not_allowed.status_code == 405
+    assert (
+        metric_value(
+            "prettycash_http_requests_total",
+            {"method": "POST", "route": "/api/v1/health", "status": "405"},
+        )
+        == method_not_allowed_before + 1
+    )
+    assert (
+        metric_value(
+            "prettycash_http_requests_total",
+            {"method": "GET", "route": "unmatched", "status": "404"},
+        )
+        == not_found_before + 1
+    )
     text = generate_latest().decode()
     assert 'route="/docs"' in text
     assert 'route="/api/v1/health"' in text
     assert 'route="/delete-account/assets/{path}"' in text
     assert 'route="unmatched"' in text
+
+
+async def test_privacy_and_delete_account_use_exact_route_labels(client, metric_value):
+    privacy_before = metric_value(
+        "prettycash_http_requests_total",
+        {"method": "GET", "route": "/privacy", "status": "200"},
+    ) or 0
+    delete_account_before = metric_value(
+        "prettycash_http_requests_total",
+        {"method": "GET", "route": "/delete-account", "status": "200"},
+    ) or 0
+
+    privacy = await client.get("/privacy")
+    delete_account = await client.get("/delete-account")
+
+    assert privacy.status_code == 200
+    assert delete_account.status_code == 200
+    assert (
+        metric_value(
+            "prettycash_http_requests_total",
+            {"method": "GET", "route": "/privacy", "status": "200"},
+        )
+        == privacy_before + 1
+    )
+    assert (
+        metric_value(
+            "prettycash_http_requests_total",
+            {"method": "GET", "route": "/delete-account", "status": "200"},
+        )
+        == delete_account_before + 1
+    )
+
+
+async def test_error_duration_and_in_flight_metrics(client, metric_value):
+    unauthorized_before = metric_value(
+        "prettycash_api_errors_total", {"code": "UNAUTHORIZED"}
+    ) or 0
+    validation_before = metric_value("prettycash_validation_failures_total") or 0
+    duration_before = metric_value(
+        "prettycash_http_request_duration_seconds_count",
+        {"method": "GET", "route": "/api/v1/health", "status_class": "2xx"},
+    ) or 0
+
+    health = await client.get("/api/v1/health")
+    unauthorized = await client.get("/api/v1/jobs/abc123")
+    validation = await client.post(
+        "/api/v1/analyze-receipt",
+        json={"image": {"mimeType": "image/png"}},
+        headers={"X-API-Key": "test-vision-key", "Authorization": "Bearer test-user"},
+    )
+
+    assert health.status_code == 200
+    assert unauthorized.status_code == 401
+    assert unauthorized.json()["error"]["code"] == "UNAUTHORIZED"
+    assert validation.status_code == 422
+    assert (
+        metric_value("prettycash_api_errors_total", {"code": "UNAUTHORIZED"})
+        == unauthorized_before + 1
+    )
+    assert metric_value("prettycash_validation_failures_total") == validation_before + 1
+    assert (
+        metric_value(
+            "prettycash_http_request_duration_seconds_count",
+            {"method": "GET", "route": "/api/v1/health", "status_class": "2xx"},
+        )
+        == duration_before + 1
+    )
+    assert metric_value("prettycash_http_requests_in_flight") == 0.0
 
 
 async def test_arbitrary_method_is_labelled_other(client):
@@ -371,6 +466,7 @@ async def test_arbitrary_method_is_labelled_other(client):
 
 
 async def test_unhandled_exception_records_500_then_re_raises(client, metric_value):
+    before = metric_value("prettycash_unhandled_errors_total") or 0
     app = client._transport.app
 
     async def boom():
@@ -381,10 +477,66 @@ async def test_unhandled_exception_records_500_then_re_raises(client, metric_val
     async with httpx.AsyncClient(transport=transport, base_url="http://test") as raw:
         response = await raw.get("/boom")
     assert response.status_code == 500
+    assert response.json() == {
+        "error": {"code": "INTERNAL", "message": "Internal server error"}
+    }
+    assert metric_value("prettycash_unhandled_errors_total") == before + 1
     assert metric_value(
         "prettycash_http_requests_total",
         {"method": "GET", "route": "unmatched", "status": "500"},
     ) >= 1
+
+
+async def test_health_still_succeeds_when_request_counter_raises(client, monkeypatch):
+    monkeypatch.setattr(middleware_module, "HTTP_REQUESTS_TOTAL", _ExplodingMetric())
+    response = await client.get("/api/v1/health")
+    assert response.status_code == 200
+    assert response.json() == {"status": "ok"}
+
+
+async def test_missing_auth_still_returns_401_when_app_error_counter_raises(
+    client, monkeypatch
+):
+    monkeypatch.setattr(main_module, "API_ERRORS_TOTAL", _ExplodingMetric())
+    response = await client.get("/api/v1/jobs/abc123")
+    assert response.status_code == 401
+    assert response.json() == {
+        "error": {"code": "UNAUTHORIZED", "message": "Invalid API key"}
+    }
+
+
+async def test_validation_still_returns_422_when_validation_counter_raises(
+    client, monkeypatch
+):
+    monkeypatch.setattr(main_module, "VALIDATION_FAILURES_TOTAL", _ExplodingMetric())
+    response = await client.post(
+        "/api/v1/analyze-receipt",
+        json={"image": {"mimeType": "image/png"}},
+        headers={"X-API-Key": "test-vision-key", "Authorization": "Bearer test-user"},
+    )
+    assert response.status_code == 422
+    assert response.json() == {
+        "error": {"code": "UNPROCESSABLE", "message": "Invalid request"}
+    }
+
+
+async def test_unhandled_route_still_returns_500_envelope_when_counter_raises(
+    client, monkeypatch
+):
+    monkeypatch.setattr(main_module, "UNHANDLED_ERRORS_TOTAL", _ExplodingMetric())
+    app = client._transport.app
+
+    async def boom():
+        raise RuntimeError("boom")
+
+    app.add_api_route("/boom", boom)
+    transport = httpx.ASGITransport(app=app, raise_app_exceptions=False)
+    async with httpx.AsyncClient(transport=transport, base_url="http://test") as raw:
+        response = await raw.get("/boom")
+    assert response.status_code == 500
+    assert response.json() == {
+        "error": {"code": "INTERNAL", "message": "Internal server error"}
+    }
 
 
 async def test_public_metrics_route_is_404(client):

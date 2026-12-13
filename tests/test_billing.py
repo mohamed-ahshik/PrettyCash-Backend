@@ -280,6 +280,22 @@ async def test_webhook_missing_user_records_ignored(metric_value):
     ) >= 1
 
 
+async def test_webhook_unhashable_type_without_user_is_ignored(metric_value):
+    labels = {"type": "other", "outcome": "ignored"}
+    before = metric_value("prettycash_revenuecat_webhook_events_total", labels) or 0
+    async with await _client(_settings(), FakeSupabase()) as client:
+        response = await client.post(
+            "/api/v1/billing/revenuecat/webhook",
+            headers={"Authorization": "Bearer secret"},
+            json={"event": {"type": [], "app_user_id": None}},
+        )
+    assert response.status_code == 204
+    assert (
+        metric_value("prettycash_revenuecat_webhook_events_total", labels)
+        == before + 1
+    )
+
+
 class FailingTable(FakeTable):
     def execute(self):
         raise RuntimeError("db down")

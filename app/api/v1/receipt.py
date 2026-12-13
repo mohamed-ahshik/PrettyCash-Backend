@@ -11,6 +11,7 @@ from app.core.metrics import (
     ENQUEUE_ERRORS_TOTAL,
     IMAGE_PROCESSING_SECONDS,
     JOB_REQUESTS_TOTAL,
+    safe_record,
 )
 from app.queue.base import Job
 from app.services.image import decode_and_process
@@ -44,18 +45,19 @@ async def analyze_receipt(
             decode_and_process, payload.image.base64, settings
         )
     except Exception:
-        IMAGE_PROCESSING_SECONDS.labels(outcome="error").observe(
-            time.perf_counter() - started
+        duration = time.perf_counter() - started
+        safe_record(
+            lambda: IMAGE_PROCESSING_SECONDS.labels(outcome="error").observe(duration)
         )
         raise
-    IMAGE_PROCESSING_SECONDS.labels(outcome="success").observe(
-        time.perf_counter() - started
+    duration = time.perf_counter() - started
+    safe_record(
+        lambda: IMAGE_PROCESSING_SECONDS.labels(outcome="success").observe(duration)
     )
 
     created = job_store.create(idempotency_key, str(user.id))
-    JOB_REQUESTS_TOTAL.labels(
-        result="created" if created.created else "duplicate"
-    ).inc()
+    result = "created" if created.created else "duplicate"
+    safe_record(lambda: JOB_REQUESTS_TOTAL.labels(result=result).inc())
     if created.created:
         try:
             queue.enqueue(
@@ -69,7 +71,7 @@ async def analyze_receipt(
                 )
             )
         except Exception:
-            ENQUEUE_ERRORS_TOTAL.labels(queue="classify").inc()
+            safe_record(lambda: ENQUEUE_ERRORS_TOTAL.labels(queue="classify").inc())
             raise
 
     row = job_store.get(created.job_id, str(user.id))

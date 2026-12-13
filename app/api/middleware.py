@@ -16,6 +16,7 @@ from app.core.metrics import (
     HTTP_REQUESTS_IN_FLIGHT,
     HTTP_REQUESTS_TOTAL,
     normalize_method,
+    safe_record,
 )
 
 _EXACT_ROUTE_LABELS = (
@@ -108,7 +109,7 @@ class MetricsMiddleware:
         method = normalize_method(scope.get("method", ""))
         status = 500
         started = time.perf_counter()
-        HTTP_REQUESTS_IN_FLIGHT.inc()
+        safe_record(lambda: HTTP_REQUESTS_IN_FLIGHT.inc())
 
         async def send_with_status(message: Message) -> None:
             nonlocal status
@@ -126,11 +127,17 @@ class MetricsMiddleware:
         else:
             self._record(method, self.resolver.label(scope), status, time.perf_counter() - started)
         finally:
-            HTTP_REQUESTS_IN_FLIGHT.dec()
+            safe_record(lambda: HTTP_REQUESTS_IN_FLIGHT.dec())
 
     @staticmethod
     def _record(method: str, route: str, status: int, duration: float) -> None:
-        HTTP_REQUESTS_TOTAL.labels(method=method, route=route, status=str(status)).inc()
-        HTTP_REQUEST_DURATION_SECONDS.labels(
-            method=method, route=route, status_class=f"{status // 100}xx"
-        ).observe(duration)
+        safe_record(
+            lambda: HTTP_REQUESTS_TOTAL.labels(
+                method=method, route=route, status=str(status)
+            ).inc()
+        )
+        safe_record(
+            lambda: HTTP_REQUEST_DURATION_SECONDS.labels(
+                method=method, route=route, status_class=f"{status // 100}xx"
+            ).observe(duration)
+        )
