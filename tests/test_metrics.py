@@ -2,13 +2,17 @@ import math
 import subprocess
 import sys
 from pathlib import Path
+from types import SimpleNamespace
 
 import fakeredis
 import httpx
 import pytest
 from prometheus_client import generate_latest
+from supabase_auth.errors import AuthApiError
 
 import app.core.metrics as metrics_module
+from app.api.deps import require_user
+from app.core.errors import UnauthorizedError
 from app.core.metrics import (
     bind_queue_depth,
     normalize_error,
@@ -386,6 +390,70 @@ async def test_cancellation_is_not_counted(metric_value):
     with pytest.raises(asyncio.CancelledError):
         await middleware(scope, None, None)
     assert (metric_value("prettycash_http_requests_total", labels) or 0) == before
+
+
+class _AuthClient:
+    def __init__(self, user=None, error=None):
+        self._user = user
+        self._error = error
+
+    def get_user(self, token):
+        if self._error is not None:
+            raise self._error
+        return SimpleNamespace(user=self._user)
+
+
+def _auth_request(auth):
+    state = SimpleNamespace(supabase=SimpleNamespace(auth=auth))
+    return SimpleNamespace(
+        headers={"Authorization": "Bearer token"},
+        app=SimpleNamespace(state=state),
+    )
+
+
+def _supabase_count(metric_value, outcome):
+    return metric_value(
+        "prettycash_supabase_operations_total",
+        {"operation": "auth.get_user", "outcome": outcome},
+    ) or 0
+
+
+def test_require_user_records_success(metric_value):
+    before = _supabase_count(metric_value, "success")
+    user = SimpleNamespace(id="user-1")
+
+    result = require_user(_auth_request(_AuthClient(user=user)))
+
+    assert result is user
+    assert _supabase_count(metric_value, "success") == before + 1
+
+
+def test_require_user_records_auth_rejection(metric_value):
+    before = _supabase_count(metric_value, "rejected")
+    error = AuthApiError("bad jwt", 401, "bad_jwt")
+
+    with pytest.raises(UnauthorizedError):
+        require_user(_auth_request(_AuthClient(error=error)))
+
+    assert _supabase_count(metric_value, "rejected") == before + 1
+
+
+def test_require_user_records_missing_user_as_rejected(metric_value):
+    before = _supabase_count(metric_value, "rejected")
+
+    with pytest.raises(UnauthorizedError):
+        require_user(_auth_request(_AuthClient()))
+
+    assert _supabase_count(metric_value, "rejected") == before + 1
+
+
+def test_require_user_records_transport_error(metric_value):
+    before = _supabase_count(metric_value, "error")
+
+    with pytest.raises(UnauthorizedError):
+        require_user(_auth_request(_AuthClient(error=RuntimeError("network down"))))
+
+    assert _supabase_count(metric_value, "error") == before + 1
 
 
 def test_lifespan_starts_and_stops_metrics_server(settings, monkeypatch):

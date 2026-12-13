@@ -3,6 +3,7 @@ from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
 
 from app.core.errors import SubscriptionRequiredError
+from app.core.metrics import track_supabase
 from app.services.revenuecat import RevenueCatClient
 from supabase import Client
 
@@ -19,13 +20,14 @@ class Entitlement:
 
 
 def _profile(client: Client, user_id: str) -> dict | None:
-    result = (
-        client.table("profiles")
-        .select("is_pro,pro_expires_at,pro_will_renew,pro_synced_at")
-        .eq("user_id", user_id)
-        .limit(1)
-        .execute()
-    )
+    with track_supabase("profiles.select"):
+        result = (
+            client.table("profiles")
+            .select("is_pro,pro_expires_at,pro_will_renew,pro_synced_at")
+            .eq("user_id", user_id)
+            .limit(1)
+            .execute()
+        )
     return result.data[0] if result.data else None
 
 
@@ -99,7 +101,8 @@ class QuotaService:
         else:
             query = query.eq("pro_synced_at", synced_at)
         try:
-            response = query.execute()
+            with track_supabase("profiles.sync_update"):
+                response = query.execute()
         except Exception:
             logger.exception("Failed to persist RevenueCat entitlement")
             return None

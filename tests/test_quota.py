@@ -288,3 +288,27 @@ def test_missing_profile_does_not_sync():
 
     assert revenuecat.calls == []
     assert client.updated is None
+
+
+def test_profile_select_records_supabase_operation(metric_value):
+    labels = {"operation": "profiles.select", "outcome": "success"}
+    before = metric_value("prettycash_supabase_operations_total", labels) or 0
+
+    QuotaService(FakeSupabase([{"is_pro": True}])).entitlement("test-user")
+
+    assert metric_value("prettycash_supabase_operations_total", labels) == before + 1
+
+
+def test_sync_update_records_supabase_operation(metric_value):
+    labels = {"operation": "profiles.sync_update", "outcome": "success"}
+    before = metric_value("prettycash_supabase_operations_total", labels) or 0
+    client = FakeSupabase([{"is_pro": False, "pro_synced_at": None}])
+    revenuecat = FakeRevenueCat(
+        RevenueCatEntitlement(True, "2027-01-10T00:00:00+00:00", True)
+    )
+
+    QuotaService(client, revenuecat, ttl_seconds=300).entitlement(
+        "test-user", sync=True
+    )
+
+    assert metric_value("prettycash_supabase_operations_total", labels) == before + 1

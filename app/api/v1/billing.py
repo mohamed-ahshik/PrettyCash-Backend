@@ -7,6 +7,7 @@ from starlette.concurrency import run_in_threadpool
 
 from app.api.deps import require_user
 from app.core.errors import UnauthorizedError
+from app.core.metrics import REVENUECAT_WEBHOOK_EVENTS_TOTAL, track_supabase
 from app.services.quota import Entitlement
 
 router = APIRouter(prefix="/billing")
@@ -39,17 +40,30 @@ async def revenuecat_webhook(
     if not expected or not authorization or not secrets.compare_digest(
         authorization, f"Bearer {expected}"
     ):
+        REVENUECAT_WEBHOOK_EVENTS_TOTAL.labels(
+            type="none", outcome="unauthorized"
+        ).inc()
         raise UnauthorizedError("Invalid RevenueCat webhook authorization")
 
-    payload = await request.json()
-    event = payload.get("event") or {}
-    event_type = event.get("type")
-    user_id = event.get("app_user_id") or event.get("original_app_user_id")
-    if not user_id:
-        return
+    try:
+        payload = await request.json()
+    except ValueError:
+        REVENUECAT_WEBHOOK_EVENTS_TOTAL.labels(type="none", outcome="invalid").inc()
+        raise
 
     active_events = {"INITIAL_PURCHASE", "RENEWAL", "UNCANCELLATION", "PRODUCT_CHANGE"}
     inactive_events = {"EXPIRATION", "SUBSCRIPTION_PAUSED"}
+    known_events = active_events | inactive_events | {"CANCELLATION"}
+
+    event = payload.get("event") or {}
+    event_type = event.get("type")
+    metric_type = event_type if event_type in known_events else "other"
+    user_id = event.get("app_user_id") or event.get("original_app_user_id")
+    if not user_id:
+        REVENUECAT_WEBHOOK_EVENTS_TOTAL.labels(
+            type=metric_type, outcome="ignored"
+        ).inc()
+        return
 
     expiration_ms = event.get("expiration_at_ms")
     expires_at = (
@@ -80,10 +94,25 @@ async def revenuecat_webhook(
             "pro_source": "revenuecat",
         }
     else:
+        REVENUECAT_WEBHOOK_EVENTS_TOTAL.labels(
+            type="other", outcome="ignored"
+        ).inc()
         return
 
     patch["pro_synced_at"] = datetime.now(UTC).isoformat()
 
-    request.app.state.supabase.table("profiles").update(patch).eq(
-        "user_id", user_id
-    ).execute()
+    try:
+        with track_supabase("profiles.webhook_update") as operation:
+            response = request.app.state.supabase.table("profiles").update(patch).eq(
+                "user_id", user_id
+            ).execute()
+            if not getattr(response, "data", None):
+                operation.outcome = "no_profile"
+    except Exception:
+        REVENUECAT_WEBHOOK_EVENTS_TOTAL.labels(
+            type=metric_type, outcome="error"
+        ).inc()
+        raise
+
+    outcome = "applied" if getattr(response, "data", None) else "no_profile"
+    REVENUECAT_WEBHOOK_EVENTS_TOTAL.labels(type=metric_type, outcome=outcome).inc()
