@@ -262,7 +262,8 @@ def start_metrics_server(port: int, addr: str) -> Any | None:
     if port == 0:
         return None
     try:
-        return start_http_server(port, addr=addr)
+        httpd, _thread = start_http_server(port, addr=addr)
+        return httpd
     except (OSError, ValueError, OverflowError):
         logger.error(
             "Failed to start metrics server on %s:%s", addr, port, exc_info=True

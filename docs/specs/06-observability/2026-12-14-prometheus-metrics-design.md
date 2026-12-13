@@ -136,7 +136,7 @@ The host is monitored (`node_exporter` + Prometheus), but the backend is opaque:
   - all `Counter`, `Gauge`, `Histogram`, and `Info`/build-gauge definitions;
   - `start_metrics_server(port, addr)`;
   - `record_llm_call(...)` taking primitive values (no `app.services` import);
-  - `track_supabase(operation, outcome=...)` context manager;
+  - `track_supabase(operation)` context manager yielding a mutable `SupabaseOperation`;
   - `set_build_info(service, version, environment)`;
   - queue-depth binding that receives primitive provider callables and **lazily registers**
     the queue gauges on first bind, so worker processes never export them.

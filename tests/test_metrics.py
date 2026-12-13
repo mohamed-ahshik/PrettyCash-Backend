@@ -45,6 +45,27 @@ def test_start_metrics_server_is_fail_open(monkeypatch, caplog):
     assert "9270" in caplog.text
 
 
+def test_start_metrics_server_returns_httpd_handle(monkeypatch):
+    class FakeHttpd:
+        def __init__(self):
+            self.shutdown_called = False
+
+        def shutdown(self):
+            self.shutdown_called = True
+
+    httpd = FakeHttpd()
+    monkeypatch.setattr(
+        metrics_module,
+        "start_http_server",
+        lambda port, addr: (httpd, object()),
+    )
+
+    server = start_metrics_server(9270, "127.0.0.1")
+    assert server is httpd
+    server.shutdown()
+    assert httpd.shutdown_called is True
+
+
 def test_arbitrary_method_is_normalized():
     assert normalize_method("FOOBAR") == "other"
     assert normalize_method("get") == "GET"
