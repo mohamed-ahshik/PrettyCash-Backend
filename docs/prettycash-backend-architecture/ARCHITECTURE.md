@@ -1,7 +1,7 @@
 # PrettyCash Backend Architecture
 
 **Status:** Living document
-**Last updated:** 2026-10-22
+**Last updated:** 2026-12-14
 **Audience:** Contributors and AI agents
 **Mandatory companion:** [AGENT.md](../../AGENT.md) (repository root)
 
@@ -139,6 +139,18 @@ The backend remains backward compatible with older clients.
 
 Fallbacks are still deferred; see Section 10.4.
 
+### Approved, not implemented
+
+| Change | Spec | Status |
+|---|---|---|
+| Prometheus metrics for the API and both workers | `docs/specs/06-observability/2026-12-14-prometheus-metrics-design.md` | Approved 2026-12-14 |
+
+The approved target adds `prometheus-client` to the API, classifier, and extractor processes.
+Each process serves an internal HTTP metrics listener on its own port (`9270` API, `9271`
+classifier, `9272` extractor); the listeners are bound to the Pi loopback and are never routed
+through Cloudflare. Metric definitions and primitive recording live in `app/core/metrics.py`.
+The public API surface, queue status contract, and Cloudflare routing do not change.
+
 ---
 
 ## 5. Layer Responsibilities and Dependency Rules
@@ -146,7 +158,7 @@ Fallbacks are still deferred; see Section 10.4.
 | Layer | Directory | Owns | Must not own |
 |---|---|---|---|
 | HTTP | `app/api/` | Routes, auth dependency, request/response mapping, HTTP status codes | Provider SDK calls, queue internals, database queries |
-| Core | `app/core/` | Settings, error types/codes, logging setup | Business rules, provider calls, HTTP routes |
+| Core | `app/core/` | Settings, error types/codes, logging setup, metric definitions and primitive record helpers | Business rules, provider calls, HTTP routes |
 | Services | `app/services/` | Image processing, prompt/schema ownership, provider calls, receipt normalization, rate-limit logic with injected clients | FastAPI, creating Redis/Supabase clients, queue orchestration |
 | Queue | `app/queue/` | Queue protocol and Redis/Sync implementations | Business rules, provider calls, persistence |
 | Store | `app/store/` | JobStore protocol and Supabase implementation | Business rules, provider calls, HTTP |
@@ -175,6 +187,9 @@ Rules:
 6. New shared request/response models belong in a dedicated schema module, not in a provider client.
 7. Tests mirror layers: API tests use `httpx.ASGITransport`, service tests use fakes, worker tests use
    fake queues/stores/services.
+8. Metric objects, the scrape-server helper, and primitive record helpers live in
+   `app/core/metrics.py`. Core never imports `app.services.*` or `app.queue.*`; queue and Redis
+   ownership stays in `app/main.py` and the workers, which pass primitives or callbacks into core.
 
 ### 5.1 Known separation debt
 
@@ -191,6 +206,7 @@ app/
 ├── main.py                         # App factory, state wiring, exception handlers
 ├── api/
 │   ├── deps.py                     # Bearer auth + Redis rate limit
+│   ├── middleware.py               # HTTP metrics middleware + route templates
 │   ├── pages.py                    # public /, /privacy, /delete-account
 │   └── v1/
 │       ├── router.py               # /api/v1 prefix
@@ -199,7 +215,8 @@ app/
 ├── core/
 │   ├── config.py                   # pydantic-settings
 │   ├── errors.py                   # ErrorCode + AppError hierarchy
-│   └── logging.py                  # logging configuration
+│   ├── logging.py                  # logging configuration
+│   └── metrics.py                  # metric definitions, scrape server, primitive recorders
 ├── queue/
 │   ├── base.py                     # Job + TaskQueue protocol
 │   ├── redis.py                    # RedisQueue (classify/extract)
@@ -220,8 +237,8 @@ app/
     ├── worker.py                   # Gemini extraction worker
     └── classifier.py               # Jev classifier worker
 docker/
-├── Dockerfile
-└── compose.yaml
+└── Dockerfile
+docker-compose.yaml                 # Compose stack (repository root)
 supabase/migrations/
 ├── 0001_create_receipt_jobs.sql
 ├── 0002_add_classifier_columns.sql # applied
@@ -243,9 +260,19 @@ docs/
 │   │   ├── 2026-10-22-litellm-migration-design.md
 │   │   ├── 2026-10-24-auto-categorization-design.md
 │   │   └── 2026-10-31-posthog-llm-observability-design.md
-│   └── 03-queues-and-workers/
-│       ├── QUEUES-AND-WORKERS.md   # queue section MOC
-│       └── 2026-09-13-prettycash-backend-redis-queue-design.md
+│   ├── 03-queues-and-workers/
+│   │   ├── QUEUES-AND-WORKERS.md   # queue section MOC
+│   │   └── 2026-09-13-prettycash-backend-redis-queue-design.md
+│   ├── 04-web-content/
+│   │   ├── WEB-CONTENT.md          # web-content section MOC
+│   │   ├── 2026-11-15-privacy-policy-page-design.md
+│   │   └── 2026-12-12-public-account-deletion-page-design.md
+│   ├── 05-subscriptions/
+│   │   ├── SUBSCRIPTIONS.md        # subscriptions section MOC
+│   │   └── 2026-12-12-revenuecat-entitlement-sync-design.md
+│   └── 06-observability/
+│       ├── OBSERVABILITY.md        # observability section MOC
+│       └── 2026-12-14-prometheus-metrics-design.md
 └── plans/
     ├── PLANS.md                    # plans map of content
     ├── 01-api/
@@ -258,9 +285,19 @@ docs/
     │   ├── 2026-10-22-litellm-migration.md
     │   ├── 2026-10-24-auto-categorization.md
     │   └── 2026-10-31-posthog-llm-observability.md
-    └── 03-queues-and-workers/
-        ├── QUEUES-AND-WORKERS-PLANS.md
-        └── 2026-09-13-prettycash-backend-redis-queue.md
+    ├── 03-queues-and-workers/
+    │   ├── QUEUES-AND-WORKERS-PLANS.md
+    │   └── 2026-09-13-prettycash-backend-redis-queue.md
+    ├── 04-web-content/
+    │   ├── WEB-CONTENT-PLANS.md
+    │   ├── 2026-11-16-privacy-policy-page.md
+    │   └── 2026-12-12-public-account-deletion-page.md
+    ├── 05-subscriptions/
+    │   ├── 2026-11-19-revenuecat-only-quota.md
+    │   └── 2026-12-12-revenuecat-entitlement-sync.md
+    └── 06-observability/
+        ├── OBSERVABILITY-PLANS.md
+        └── 2026-12-14-prometheus-metrics.md
 ```
 
 ---
@@ -541,12 +578,19 @@ wrapper. Any fallback design must be a separate spec.
 | `REVENUECAT_API_KEY` | empty | No (sync disabled) | RevenueCat read; must start with `goog_` |
 | `REVENUECAT_SYNC_TTL_SECONDS` | `300` | No | Stale-entitlement threshold |
 | `REVENUECAT_TIMEOUT_SECONDS` | `3.0` | No | RevenueCat total budget |
+| `METRICS_PORT` | `0` (disabled) | No | Internal `/metrics` listener port (approved target) |
+| `METRICS_ADDR` | `127.0.0.1` | No | Internal `/metrics` bind address (approved target) |
 
 > `OPENROUTER_JEV_API_KEY`, `OPENROUTER_JEV_MODEL`, `RECEIPT_CLASSIFIER_THRESHOLD`,
 > `OPENROUTER_TIMEOUT_SECONDS`, `RECEIPT_CATEGORY_CONFIDENCE_THRESHOLD`, the PostHog settings, and
 > the RevenueCat sync settings are implemented in `app/core/config.py`. PostHog is disabled unless
 > `POSTHOG_ENABLED=true` and a project API key are present. Entitlement sync is disabled unless
 > `REVENUECAT_API_KEY` starts with `goog_`.
+>
+> `METRICS_PORT` and `METRICS_ADDR` are part of the approved Prometheus metrics target; the
+> settings and listener are not implemented yet. Compose overrides `METRICS_ADDR=0.0.0.0` inside
+> each container and hardcodes one port per service; native runs default to loopback with the
+> listener disabled.
 
 Rules:
 
@@ -559,7 +603,8 @@ Rules:
 
 ## 12. Deployment
 
-- Docker Compose (`docker/compose.yaml`) runs `api`, `classifier`, `worker`, and `redis`.
+- Docker Compose (`docker-compose.yaml` at the repository root) runs `api`, `classifier`, `worker`,
+  and `redis`.
 - The `classifier` service uses the same image and consumes `receipt:classify`.
 - Supabase is external.
 - The API health endpoint is `GET /api/v1/health`.
@@ -569,6 +614,14 @@ Rules:
   `api.prettycash.app` stays routed to the same service until the mobile app ships the new base URL.
 - The Docker image installs runtime dependencies with `uv sync --frozen --no-dev`.
 - Adding a runtime dependency requires rebuilding the image and refreshing `uv.lock`.
+- Approved metrics target: every process serves an internal `/metrics` listener (`9270` API,
+  `9271` classifier, `9272` extractor). Compose sets `METRICS_ADDR=0.0.0.0` inside each container
+  and publishes only loopback host bindings (`127.0.0.1:9270:9270`, `127.0.0.1:9271:9271`,
+  `127.0.0.1:9272:9272`). Cloudflare must never route these ports, and the public API has no
+  `/metrics` route.
+- Docker host-port allocation is fail-fast: a busy `9270`-`9272` prevents that container from
+  starting. The deploy workflow preflights those ports before `docker compose down` and verifies
+  the metrics endpoints after `up` (added with the metrics implementation).
 - No secrets are baked into the image.
 
 ---
@@ -589,6 +642,13 @@ Rules:
 - PostHog tests use an injected fake client and assert the `$ai_generation` payload, cost/token
   extraction, error events, no receipt content, and failure isolation. Real Gemini/Jev calls were
   verified to produce usage/cost metadata; no live PostHog project key is configured locally.
+- Metrics tests parse `prometheus_client.generate_latest()` with
+  `text_string_to_metric_families` and assert before/after deltas because the default registry is
+  process-global. `METRICS_PORT=0` keeps the metrics listener off under pytest.
+- Metrics coverage asserts metric names, bounded labels (full route templates, normalized
+  methods, status classes, and known outcome enums), and that raw job IDs, user data, and receipt
+  content never appear in labels.
+- Compose changes are validated with `docker compose -f docker-compose.yaml config -q`.
 
 Every behavior change needs a test at its layer. Worker tests use fake services; API tests do not
 call real Redis/Supabase/providers.
@@ -612,6 +672,13 @@ call real Redis/Supabase/providers.
   web origins before the page's final delete action is enabled.
 - Workers skip a queued job when its `receipt_jobs` row no longer exists, so a purge cannot be
   followed by provider calls or analytics for that job.
+- Metrics listeners are loopback-only: native runs default to `METRICS_ADDR=127.0.0.1`, Compose
+  publishes `127.0.0.1:9270-9272`, and `/metrics` is never routed through Cloudflare or the public
+  API.
+- Metric labels contain no user ID, job ID, email, IP, receipt content, prompt text, or raw
+  provider error messages.
+- Existing host exposure of Redis (`6379:6379` without auth) and the API port is a pre-existing
+  follow-up, separate from the metrics work; it is not evidence of a full host-exposure audit.
 
 ---
 
@@ -650,7 +717,6 @@ changes with the spec, not after the fact.
 | API schema imports `ReceiptDraft` from a provider-coupled service | API loads service module; future tight coupling | Move shared schemas to a dedicated module |
 | Remote migration history does not match local versions | `supabase db push` refuses until reconciled | `supabase db pull` or `supabase migration repair` |
 | No retries/dead-letter queue | Provider failures end as `failed` | Future reliability spec |
-| No general application metrics/dashboards | PostHog has LLM events only | Future observability spec |
 | One Gemini worker | Serial extraction throughput | Scale or add workers when needed |
 | Migrations are manual | Deployment can drift from code | Add a migration step/runbook |
 | Keys may remain in git history | Credential exposure | Rotate keys independently of the file cleanup |
@@ -660,6 +726,10 @@ changes with the spec, not after the fact.
 | Live account-deletion Edge Functions/schema are not vendored here | The web flow calls the live `delete-now`; this checkout cannot reproduce the purge | Reconcile with `supabase db pull` and vendor the functions before enabling web deletion |
 | Web deletion is feature-flagged off | Play submission still needs the live URL and Data deletion field | Complete the cross-repo prerequisites, enable the flag, verify, then submit |
 | No post-deletion email or branded support address | Users rely on the on-screen confirmation; support is Gmail | Add a transactional email provider and branded support in a follow-up |
+
+General application metrics/dashboards are being implemented under the approved Prometheus metrics
+spec/plan (2026-12-14); the former "No general application metrics" debt row is temporarily
+represented by this note and is removed once the implementation lands.
 
 ---
 
@@ -677,9 +747,10 @@ Obsidian vault; these notes are the graph entry points.
   storage changes.
 - [[WEB-CONTENT]] / [[WEB-CONTENT-PLANS]] — public, non-API pages served by the API.
 - [[SUBSCRIPTIONS]] — RevenueCat entitlement source, webhook, and lazy sync.
+- [[OBSERVABILITY]] / [[OBSERVABILITY-PLANS]] — Prometheus metrics and operational visibility.
 
-Only sections with actual documents have folders. Folders use a two-digit ordinal (`01-`, `02-`,
-`03-`, `04-`) so specs and plans sort in the same order. Data storage, deployment, configuration,
+Only sections with actual documents have folders. Folders use a two-digit ordinal (`01-` through
+`06-`) so specs and plans sort in the same order. Data storage, deployment, configuration,
 testing, and security currently live in this architecture note and are linked from the section MOCs;
 they do not have separate spec folders yet.
 
@@ -690,6 +761,7 @@ they do not have separate spec folders yet.
 | `docs/specs/03-queues-and-workers/` / `docs/plans/03-queues-and-workers/` | §5 Queue/Worker layers, §7 Request and Data Flow, §9 Data Storage |
 | `docs/specs/04-web-content/` / `docs/plans/04-web-content/` | §8 API Contract, §12 Deployment |
 | `docs/specs/05-subscriptions/` / `docs/plans/05-subscriptions/` | §8 API Contract, §9 Data Storage, §10 AI Provider Integrations, §11 Configuration |
+| `docs/specs/06-observability/` / `docs/plans/06-observability/` | §4 Approved Target, §11 Configuration, §12 Deployment, §13 Testing, §14 Security |
 
 ### Documents
 
@@ -705,6 +777,7 @@ they do not have separate spec folders yet.
 | `docs/specs/04-web-content/2026-11-15-privacy-policy-page-design.md` | Spec | In progress | Public `GET /privacy` HTML page and plain-text `GET /` placeholder |
 | `docs/specs/04-web-content/2026-12-12-public-account-deletion-page-design.md` | Spec | In progress | Public `GET /delete-account`, real magic-link email, feature-flagged `delete-now` |
 | `docs/specs/05-subscriptions/2026-12-12-revenuecat-entitlement-sync-design.md` | Spec | Implemented | Lazy RevenueCat entitlement sync and `profiles.pro_synced_at` |
+| `docs/specs/06-observability/2026-12-14-prometheus-metrics-design.md` | Spec | Approved | Prometheus metrics on internal loopback listeners for the API and both workers |
 | `docs/plans/01-api/2026-09-13-prettycash-backend-receipt-analysis.md` | Plan | Implemented | Initial API + Gemini extraction |
 | `docs/plans/01-api/2026-10-24-receipt-analysis-idempotency.md` | Plan | Implemented | `Idempotency-Key`, `request_id`, duplicate-job reuse |
 | `docs/plans/03-queues-and-workers/2026-09-13-prettycash-backend-redis-queue.md` | Plan | Implemented | Async queue + Supabase job store |
@@ -715,6 +788,7 @@ they do not have separate spec folders yet.
 | `docs/plans/04-web-content/2026-11-16-privacy-policy-page.md` | Plan | In progress | Public `GET /privacy` HTML page and plain-text `GET /` placeholder |
 | `docs/plans/04-web-content/2026-12-12-public-account-deletion-page.md` | Plan | In progress | Milestone 1 page + real email verification; worker guard; cascade migration |
 | `docs/plans/05-subscriptions/2026-12-12-revenuecat-entitlement-sync.md` | Plan | Implemented | Lazy RevenueCat entitlement sync and `profiles.pro_synced_at` |
+| `docs/plans/06-observability/2026-12-14-prometheus-metrics.md` | Plan | In progress | Implementation plan for Prometheus metrics, listeners, and tests |
 
 The frontend synthetic `$ai_generation` event was removed as part of the PostHog observability
 implementation. The frontend auto-categorization spec in the sibling repo is implemented; on-device
