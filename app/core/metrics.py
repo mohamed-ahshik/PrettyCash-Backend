@@ -17,30 +17,8 @@ from functools import partial
 from typing import Any
 
 from prometheus_client import Counter, Gauge, Histogram, start_http_server
-from prometheus_client.metrics_core import Sample
 
 logger = logging.getLogger(__name__)
-
-
-class _NoCreatedCounter(Counter):
-    """Counter without the implicit ``_created`` series.
-
-    ``prometheus-client`` reserves ``<name>_created`` for every counter. The
-    spec requires both ``prettycash_jobs_total`` and
-    ``prettycash_jobs_created_total``; the former's implicit
-    ``prettycash_jobs_created`` series name collides with the latter at
-    registration. This counter opts out of the implicit series so both
-    explicitly named metrics can coexist in the default registry.
-    """
-
-    def describe(self):
-        return []
-
-    def _child_samples(self):
-        return (
-            Sample("_total", {}, self._value.get(), None, self._value.get_exemplar()),
-        )
-
 
 SERVICE_API = "api"
 SERVICE_CLASSIFIER = "classifier"
@@ -94,9 +72,9 @@ UNHANDLED_ERRORS_TOTAL = Counter(
 
 # --- API operation metrics (spec §5.4) ---------------------------------------
 
-JOBS_CREATED_TOTAL = Counter(
-    "prettycash_jobs_created_total",
-    "Total analysis jobs created or deduplicated.",
+JOB_REQUESTS_TOTAL = Counter(
+    "prettycash_job_requests_total",
+    "Total analysis job requests created or deduplicated.",
     ["result"],
 )
 IMAGE_PROCESSING_SECONDS = Histogram(
@@ -117,20 +95,14 @@ REVENUECAT_WEBHOOK_EVENTS_TOTAL = Counter(
 )
 
 # --- Queue metrics (spec §5.5) ------------------------------------------------
+#
+# The API owns queue-depth metrics, so these three are registered lazily by
+# ``bind_queue_depth``. Workers never call it and therefore never export them.
 
-QUEUE_DEPTH = Gauge(
-    "prettycash_queue_depth",
-    "Queue depth sampled at scrape time.",
-    ["queue"],
-)
-REDIS_UP = Gauge(
-    "prettycash_redis_up",
-    "Whether the last queue-depth Redis snapshot succeeded.",
-)
-QUEUE_DEPTH_READ_ERRORS_TOTAL = Counter(
-    "prettycash_queue_depth_read_errors_total",
-    "Total queue-depth snapshot read failures.",
-)
+QUEUE_DEPTH: Gauge | None = None
+REDIS_UP: Gauge | None = None
+QUEUE_DEPTH_READ_ERRORS_TOTAL: Counter | None = None
+
 DEQUEUE_ERRORS_TOTAL = Counter(
     "prettycash_dequeue_errors_total",
     "Total dequeue failures.",
@@ -145,7 +117,7 @@ JOB_PROCESSING_SECONDS = Histogram(
     ["stage", "outcome"],
     buckets=JOB_BUCKETS,
 )
-JOBS_TOTAL = _NoCreatedCounter(
+JOBS_TOTAL = Counter(
     "prettycash_jobs_total",
     "Total processed jobs by stage and outcome.",
     ["stage", "outcome"],
@@ -426,7 +398,9 @@ def _read_queue_snapshot() -> Mapping[str, int] | None:
                 snapshot = None
 
             if snapshot is None:
-                QUEUE_DEPTH_READ_ERRORS_TOTAL.inc()
+                counter = QUEUE_DEPTH_READ_ERRORS_TOTAL
+                if counter is not None:
+                    counter.inc()
                 _queue_snapshot_values = None
                 _queue_snapshot_ok = False
             else:
@@ -442,20 +416,42 @@ def _read_queue_snapshot() -> Mapping[str, int] | None:
         return None
 
 
+def _ensure_queue_metrics_locked() -> None:
+    """Create and register the queue metrics once. Caller holds the lock."""
+    global QUEUE_DEPTH, REDIS_UP, QUEUE_DEPTH_READ_ERRORS_TOTAL
+
+    if QUEUE_DEPTH is not None:
+        return
+
+    QUEUE_DEPTH = Gauge(
+        "prettycash_queue_depth",
+        "Queue depth sampled at scrape time.",
+        ["queue"],
+    )
+    for queue_name in QUEUE_NAMES:
+        QUEUE_DEPTH.labels(queue=queue_name).set_function(
+            partial(_queue_depth_value, queue_name)
+        )
+    REDIS_UP = Gauge(
+        "prettycash_redis_up",
+        "Whether the last queue-depth Redis snapshot succeeded.",
+    )
+    REDIS_UP.set_function(_redis_up_value)
+    QUEUE_DEPTH_READ_ERRORS_TOTAL = Counter(
+        "prettycash_queue_depth_read_errors_total",
+        "Total queue-depth snapshot read failures.",
+    )
+
+
 def bind_queue_depth(provider: QueueDepthProvider | None) -> None:
     """Bind the scrape-time queue-depth provider (``None`` clears it)."""
     global _queue_depth_provider, _queue_snapshot_expires_at
     global _queue_snapshot_ok, _queue_snapshot_values
 
     with _queue_snapshot_lock:
+        if provider is not None:
+            _ensure_queue_metrics_locked()
         _queue_depth_provider = provider
         _queue_snapshot_expires_at = 0.0
         _queue_snapshot_values = None
         _queue_snapshot_ok = False
-
-
-for _queue_name in QUEUE_NAMES:
-    QUEUE_DEPTH.labels(queue=_queue_name).set_function(
-        partial(_queue_depth_value, _queue_name)
-    )
-REDIS_UP.set_function(_redis_up_value)

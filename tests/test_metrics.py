@@ -1,4 +1,7 @@
 import math
+import subprocess
+import sys
+from pathlib import Path
 
 import pytest
 from prometheus_client import generate_latest
@@ -54,6 +57,13 @@ def test_normalize_error_maps_known_and_unknown_values():
     assert normalize_error("invalid_response") == "invalid_response"
     assert normalize_error("invalid_score") == "invalid_score"
     assert normalize_error("raw provider text") == "other"
+
+
+def test_job_requests_counter_uses_the_renamed_metric():
+    metrics_module.JOB_REQUESTS_TOTAL.labels(result="created").inc()
+    text = generate_latest().decode()
+    assert 'prettycash_job_requests_total{result="created"}' in text
+    assert "prettycash_jobs_created_total" not in text
 
 
 def test_record_llm_call_records_all_samples(metric_value):
@@ -191,6 +201,7 @@ def test_bind_queue_depth_exports_scrape_time_values(metric_value):
         assert metric_value("prettycash_queue_depth", {"queue": "classify"}) == 3.0
         assert metric_value("prettycash_queue_depth", {"queue": "extract"}) == 5.0
         assert metric_value("prettycash_redis_up") == 1.0
+        assert metric_value("prettycash_queue_depth_read_errors_total") is not None
     finally:
         bind_queue_depth(None)
 
@@ -212,28 +223,65 @@ def test_bind_queue_depth_caches_snapshot(metric_value):
 
 
 def test_bind_queue_depth_failure_sets_nan_and_up_zero(metric_value):
-    errors_before = metric_value("prettycash_queue_depth_read_errors_total") or 0
+    def healthy():
+        return {"classify": 0, "extract": 0}
 
     def broken():
         raise RuntimeError("redis down")
 
-    bind_queue_depth(broken)
+    bind_queue_depth(healthy)
     try:
+        errors_before = metric_value("prettycash_queue_depth_read_errors_total")
+        assert errors_before is not None
+        bind_queue_depth(broken)
         depth = metric_value("prettycash_queue_depth", {"queue": "classify"})
         assert depth is not None and math.isnan(depth)
         assert metric_value("prettycash_redis_up") == 0.0
+        assert (
+            metric_value("prettycash_queue_depth_read_errors_total")
+            == errors_before + 1
+        )
     finally:
         bind_queue_depth(None)
-    assert metric_value("prettycash_queue_depth_read_errors_total") == errors_before + 1
 
 
 def test_bind_queue_depth_none_snapshot_is_a_read_error(metric_value):
-    errors_before = metric_value("prettycash_queue_depth_read_errors_total") or 0
-    bind_queue_depth(lambda: None)
+    def healthy():
+        return {"classify": 0, "extract": 0}
+
+    bind_queue_depth(healthy)
     try:
+        errors_before = metric_value("prettycash_queue_depth_read_errors_total")
+        assert errors_before is not None
+        bind_queue_depth(lambda: None)
         depth = metric_value("prettycash_queue_depth", {"queue": "classify"})
         assert depth is not None and math.isnan(depth)
         assert metric_value("prettycash_redis_up") == 0.0
+        assert (
+            metric_value("prettycash_queue_depth_read_errors_total")
+            == errors_before + 1
+        )
     finally:
         bind_queue_depth(None)
-    assert metric_value("prettycash_queue_depth_read_errors_total") == errors_before + 1
+
+
+def test_fresh_process_does_not_export_queue_metrics():
+    root = Path(__file__).resolve().parents[1]
+    result = subprocess.run(
+        [
+            sys.executable,
+            "-c",
+            (
+                "import app.core.metrics; "
+                "from prometheus_client import generate_latest; "
+                "print(generate_latest().decode())"
+            ),
+        ],
+        capture_output=True,
+        text=True,
+        check=True,
+        cwd=root,
+    )
+    assert "prettycash_queue_depth" not in result.stdout
+    assert "prettycash_redis_up" not in result.stdout
+    assert "prettycash_queue_depth_read_errors_total" not in result.stdout

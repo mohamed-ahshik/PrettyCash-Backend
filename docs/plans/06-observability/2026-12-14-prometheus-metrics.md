@@ -275,10 +275,15 @@ listed in the spec. Implement:
   is present.
 - `track_supabase(operation)` yielding a mutable `SupabaseOperation`; on exception set
   `error` and re-raise; always record counter and duration with the final outcome.
-- `bind_queue_depth(provider)` with a 1-second snapshot cache and a lock. The depth gauge
-  returns `float("nan")` and increments `prettycash_queue_depth_read_errors_total` when the
-  provider raises or returns `None`; `prettycash_redis_up` is `1` only on a successful
-  snapshot. `bind_queue_depth(None)` clears the provider.
+- `bind_queue_depth(provider)` with a 1-second snapshot cache and a lock. On first bind it
+  creates and registers `prettycash_queue_depth`, `prettycash_redis_up`, and
+  `prettycash_queue_depth_read_errors_total`; workers never call it, so those series exist
+  only on the API target. The depth gauge returns `float("nan")` and increments
+  `prettycash_queue_depth_read_errors_total` when the provider raises or returns `None`;
+  `prettycash_redis_up` is `1` only on a successful snapshot. `bind_queue_depth(None)` clears
+  the provider but does not re-register or remove the gauges. Use a normal `Counter` for
+  `prettycash_job_requests_total`; do not use a private `_NoCreatedCounter` or any
+  `prometheus_client.metrics_core` internal.
 
 - [ ] **Step 5: Run the tests to verify they pass**
 
@@ -504,7 +509,7 @@ git commit -m "feat: add HTTP metrics middleware"
 
 **Interfaces:**
 - Consumes: Task 2 metric objects.
-- Produces: `prettycash_jobs_created_total`, `prettycash_image_processing_seconds`,
+- Produces: `prettycash_job_requests_total`, `prettycash_image_processing_seconds`,
   `prettycash_enqueue_errors_total`.
 
 - [ ] **Step 1: Write the failing tests**
@@ -519,8 +524,8 @@ async def test_analyze_records_created_and_duplicate(client, metric_value):
     second = await client.post("/api/v1/analyze-receipt", json=_payload(), headers=headers)
     assert first.status_code == 202
     assert second.status_code == 202
-    assert metric_value("prettycash_jobs_created_total", {"result": "created"}) >= 1
-    assert metric_value("prettycash_jobs_created_total", {"result": "duplicate"}) >= 1
+    assert metric_value("prettycash_job_requests_total", {"result": "created"}) >= 1
+    assert metric_value("prettycash_job_requests_total", {"result": "duplicate"}) >= 1
 ```
 
 Extend the existing `test_analyze_receipt_invalid_image` test with the `metric_value` fixture
@@ -565,7 +570,7 @@ In `analyze_receipt`:
 
 - Around `decode_and_process`, time with `time.perf_counter()` and observe
   `prettycash_image_processing_seconds{outcome="success"|"error"}`.
-- After `job_store.create`, increment `prettycash_jobs_created_total{result="created"|"duplicate"}`.
+- After `job_store.create`, increment `prettycash_job_requests_total{result="created"|"duplicate"}`.
 - Wrap `queue.enqueue` in `try/except Exception`; increment
   `prettycash_enqueue_errors_total{queue="classify"}` then re-raise.
 
@@ -828,24 +833,24 @@ def test_redis_queue_accepts_legacy_payload_without_timestamps():
 Add to `tests/test_metrics.py`:
 
 ```python
-def test_queue_depth_and_redis_up_are_scrape_time_gauges():
+def test_queue_depth_and_redis_up_are_scrape_time_gauges(metric_value):
     bind_queue_depth(lambda: {"classify": 3, "extract": 5})
     try:
-        text = generate_latest().decode()
-        assert 'prettycash_queue_depth{queue="classify"} 3.0' in text
-        assert 'prettycash_queue_depth{queue="extract"} 5.0' in text
-        assert "prettycash_redis_up 1.0" in text
+        assert metric_value("prettycash_queue_depth", {"queue": "classify"}) == 3.0
+        assert metric_value("prettycash_queue_depth", {"queue": "extract"}) == 5.0
+        assert metric_value("prettycash_redis_up") == 1.0
     finally:
         bind_queue_depth(None)
 
-def test_queue_depth_provider_error_sets_up_zero():
+
+def test_queue_depth_provider_error_sets_up_zero(metric_value):
     def broken():
         raise RuntimeError("redis down")
+
     bind_queue_depth(broken)
     try:
-        text = generate_latest().decode()
-        assert "prettycash_redis_up 0.0" in text
-        assert 'prettycash_queue_depth{queue="classify"} nan' in text
+        assert metric_value("prettycash_redis_up") == 0.0
+        assert math.isnan(metric_value("prettycash_queue_depth", {"queue": "classify"}))
     finally:
         bind_queue_depth(None)
 ```

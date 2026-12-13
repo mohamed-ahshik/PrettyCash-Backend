@@ -138,7 +138,8 @@ The host is monitored (`node_exporter` + Prometheus), but the backend is opaque:
   - `record_llm_call(...)` taking primitive values (no `app.services` import);
   - `track_supabase(operation, outcome=...)` context manager;
   - `set_build_info(service, version, environment)`;
-  - queue-depth callback binding that receives primitive provider callables.
+  - queue-depth binding that receives primitive provider callables and **lazily registers**
+    the queue gauges on first bind, so worker processes never export them.
 - Create `app/api/middleware.py`:
   - pure ASGI `MetricsMiddleware`;
   - route-template resolver built once per app.
@@ -234,7 +235,7 @@ Error counters are incremented in the existing exception handlers:
 
 | Metric | Type | Labels | Source |
 |---|---|---|---|
-| `prettycash_jobs_created_total` | counter | `result=created\|duplicate` | analyze route |
+| `prettycash_job_requests_total` | counter | `result=created\|duplicate` | analyze route |
 | `prettycash_image_processing_seconds` | histogram | `outcome=success\|error` | around `decode_and_process` |
 | `prettycash_enqueue_errors_total` | counter | `queue=classify\|extract` | analyze route and classifier `_forward` |
 | `prettycash_revenuecat_webhook_events_total` | counter | `type`, `outcome` | webhook route |
@@ -250,8 +251,10 @@ Error counters are incremented in the existing exception handlers:
 
 ### 5.5 Queue metrics
 
-The **API process is the sole owner** of queue-depth metrics. Workers never bind them, so
-each queue has exactly one series and the backlog remains visible when a worker dies.
+The **API process is the sole owner** of queue-depth metrics. Workers never bind them and do
+not export them: `bind_queue_depth` lazily registers the queue gauges on its first call, which
+only the API lifespan makes. Each queue therefore has exactly one series and the backlog
+remains visible when a worker dies.
 
 - `prettycash_queue_depth{queue="classify"|"extract"}` gauge, evaluated at scrape time with
   `LLEN receipt:classify` and `LLEN receipt:queue` through a dedicated Redis client with
