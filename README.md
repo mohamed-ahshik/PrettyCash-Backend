@@ -69,6 +69,46 @@ one PostHog `$ai_generation` event per Gemini/Jev call with provider/model, toke
 and success/error. Receipt images, prompts, extracted values, and keys are never sent. Until JWT
 auth lands, events use the receipt job ID as `distinct_id` and `attribution=job_only`.
 
+## Metrics
+
+Each process serves Prometheus metrics on its own internal HTTP port. Compose hardcodes one
+port per service and sets `METRICS_ADDR=0.0.0.0` inside the container; the host bindings are
+loopback-only:
+
+| Service | `METRICS_PORT` | Host binding |
+|---|---|---|
+| `api` | `9270` | `127.0.0.1:9270:9270` |
+| `classifier` | `9271` | `127.0.0.1:9271:9271` |
+| `worker` | `9272` | `127.0.0.1:9272:9272` |
+
+For native runs, `METRICS_PORT=0` (the default) disables the metrics listener and
+`METRICS_ADDR` defaults to `127.0.0.1`. Set `METRICS_PORT` to one of the ports above (or any
+free port) to serve metrics while running the API or workers without Docker.
+
+Add the three targets to the host Prometheus config (from the observability spec):
+
+```yaml
+scrape_configs:
+  - job_name: prettycash-api
+    static_configs:
+      - targets: ["127.0.0.1:9270"]
+  - job_name: prettycash-classifier
+    static_configs:
+      - targets: ["127.0.0.1:9271"]
+  - job_name: prettycash-worker
+    static_configs:
+      - targets: ["127.0.0.1:9272"]
+```
+
+Docker host-port allocation is fail-fast: if a metrics port is already taken, the affected
+container does not start. The deploy workflow therefore runs a preflight check with `ss` for
+`9270`–`9272` before `docker compose down`, so a collision aborts the deploy before any
+downtime, and after `docker compose up --build -d` it checks the API health endpoint plus all
+three `/metrics` endpoints.
+
+`/metrics` is not available on `prettycash.app`: it is not a public API route and there is no
+Cloudflare route for these ports. Only the loopback bindings above serve metrics.
+
 ## Docker Compose
 
 ```bash

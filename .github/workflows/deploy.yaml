@@ -15,15 +15,40 @@ jobs:
       - name: Deploy and Restart Services
         run: |
           echo "Starting deployment on Raspberry Pi..."
-          
+
           # Navigate to your backend directory on the Pi
           cd ~/PrettyCash-Backend || exit 1
-          
+
           # Pull latest changes from main branch
           git pull origin main
-          
+
+          # Preflight: abort before downtime if a metrics host port is already taken
+          for port in 9270 9271 9272; do
+            if ss -ltn "sport = :$port" | grep -q LISTEN; then
+              echo "Metrics port $port is already in use; aborting before downtime."
+              exit 1
+            fi
+          done
+
           # Rebuild and restart Docker containers in detached mode
           docker compose down
           docker compose up --build -d
-          
+
+          # Wait for the API health endpoint, then verify every metrics endpoint
+          healthy=0
+          for attempt in $(seq 1 30); do
+            if curl -fsS --max-time 2 http://127.0.0.1:8000/api/v1/health >/dev/null; then
+              healthy=1
+              break
+            fi
+            sleep 2
+          done
+          if [ "$healthy" -ne 1 ]; then
+            echo "API health check failed after deploy."
+            exit 1
+          fi
+          curl -fsS --max-time 2 http://127.0.0.1:9270/metrics >/dev/null
+          curl -fsS --max-time 2 http://127.0.0.1:9271/metrics >/dev/null
+          curl -fsS --max-time 2 http://127.0.0.1:9272/metrics >/dev/null
+
           echo "Deployment successful!"

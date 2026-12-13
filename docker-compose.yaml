@@ -5,6 +5,10 @@ services:
       dockerfile: docker/Dockerfile
     ports:
       - "8000:8000"
+      - "127.0.0.1:9270:9270"
+    environment:
+      METRICS_PORT: "9270"
+      METRICS_ADDR: "0.0.0.0"
     env_file:
       - .env
     restart: unless-stopped
@@ -17,6 +21,11 @@ services:
       context: .
       dockerfile: docker/Dockerfile
     command: ["python", "-m", "app.workers.classifier"]
+    ports:
+      - "127.0.0.1:9271:9271"
+    environment:
+      METRICS_PORT: "9271"
+      METRICS_ADDR: "0.0.0.0"
     env_file:
       - .env
     restart: unless-stopped
@@ -29,6 +38,11 @@ services:
       context: .
       dockerfile: docker/Dockerfile
     command: ["python", "-m", "app.workers.worker"]
+    ports:
+      - "127.0.0.1:9272:9272"
+    environment:
+      METRICS_PORT: "9272"
+      METRICS_ADDR: "0.0.0.0"
     env_file:
       - .env
     restart: unless-stopped
