@@ -3,6 +3,8 @@ import subprocess
 import sys
 from pathlib import Path
 
+import fakeredis
+import httpx
 import pytest
 from prometheus_client import generate_latest
 
@@ -306,3 +308,110 @@ def test_fresh_process_does_not_export_queue_metrics():
     assert "prettycash_queue_depth" not in result.stdout
     assert "prettycash_redis_up" not in result.stdout
     assert "prettycash_queue_depth_read_errors_total" not in result.stdout
+
+
+async def test_health_uses_full_route_template(client, metric_value):
+    await client.get("/api/v1/health")
+    assert metric_value(
+        "prettycash_http_requests_total",
+        {"method": "GET", "route": "/api/v1/health", "status": "200"},
+    ) >= 1
+
+
+async def test_job_route_never_contains_the_raw_id(client):
+    await client.get("/api/v1/jobs/abc123")
+    text = generate_latest().decode()
+    assert 'route="/api/v1/jobs/{job_id}"' in text
+    assert "abc123" not in text
+
+
+async def test_docs_static_404_and_405_labels(client):
+    await client.get("/docs")
+    await client.post("/api/v1/health")
+    await client.get("/delete-account/assets/delete-account.css")
+    await client.get("/nope")
+    text = generate_latest().decode()
+    assert 'route="/docs"' in text
+    assert 'route="/api/v1/health"' in text
+    assert 'route="/delete-account/assets/{path}"' in text
+    assert 'route="unmatched"' in text
+
+
+async def test_arbitrary_method_is_labelled_other(client):
+    await client.request("FOOBAR", "/api/v1/health")
+    text = generate_latest().decode()
+    assert 'method="other"' in text
+    assert 'method="FOOBAR"' not in text
+
+
+async def test_unhandled_exception_records_500_then_re_raises(client, metric_value):
+    app = client._transport.app
+
+    async def boom():
+        raise RuntimeError("boom")
+
+    app.add_api_route("/boom", boom)
+    transport = httpx.ASGITransport(app=app, raise_app_exceptions=False)
+    async with httpx.AsyncClient(transport=transport, base_url="http://test") as raw:
+        response = await raw.get("/boom")
+    assert response.status_code == 500
+    assert metric_value(
+        "prettycash_http_requests_total",
+        {"method": "GET", "route": "unmatched", "status": "500"},
+    ) >= 1
+
+
+async def test_public_metrics_route_is_404(client):
+    response = await client.get("/metrics")
+    assert response.status_code == 404
+
+
+class StubResolver:
+    def label(self, scope):
+        return "unmatched"
+
+
+async def test_cancellation_is_not_counted(metric_value):
+    import asyncio
+
+    from app.api.middleware import MetricsMiddleware
+
+    async def cancelled_app(scope, receive, send):
+        raise asyncio.CancelledError
+
+    labels = {"method": "GET", "route": "unmatched", "status": "500"}
+    before = metric_value("prettycash_http_requests_total", labels) or 0
+    middleware = MetricsMiddleware(cancelled_app, StubResolver())
+    scope = {"type": "http", "method": "GET", "path": "/x", "headers": []}
+    with pytest.raises(asyncio.CancelledError):
+        await middleware(scope, None, None)
+    assert (metric_value("prettycash_http_requests_total", labels) or 0) == before
+
+
+def test_lifespan_starts_and_stops_metrics_server(settings, monkeypatch):
+    import app.main as main_module
+
+    class FakeServer:
+        def __init__(self):
+            self.shutdown_called = False
+
+        def shutdown(self):
+            self.shutdown_called = True
+
+    fake = FakeServer()
+    calls = []
+    monkeypatch.setattr(
+        main_module,
+        "start_metrics_server",
+        lambda port, addr: calls.append((port, addr)) or fake,
+    )
+    settings = settings.model_copy(update={"metrics_port": 9270})
+    app = main_module.create_app(
+        settings, job_store=object(), redis_client=fakeredis.FakeRedis()
+    )
+
+    from fastapi.testclient import TestClient
+
+    with TestClient(app):
+        assert calls == [(9270, "127.0.0.1")]
+    assert fake.shutdown_called is True
