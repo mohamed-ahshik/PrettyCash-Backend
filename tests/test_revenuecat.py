@@ -20,6 +20,12 @@ def _active_payload() -> dict:
     }
 
 
+def _outcome_count(metric_value, outcome):
+    return metric_value(
+        "prettycash_revenuecat_requests_total", {"outcome": outcome}
+    ) or 0
+
+
 @respx.mock
 def test_reads_active_entitlement():
     respx.get(URL).mock(return_value=httpx.Response(200, json=_active_payload()))
@@ -250,6 +256,8 @@ def test_non_google_key_disables_client():
 
 @respx.mock
 def test_5xx_then_success_records_both_attempts(metric_value):
+    before_5xx = _outcome_count(metric_value, "http_5xx")
+    before_success = _outcome_count(metric_value, "success")
     respx.get(URL).mock(
         side_effect=[
             httpx.Response(500),
@@ -258,74 +266,58 @@ def test_5xx_then_success_records_both_attempts(metric_value):
     )
 
     assert RevenueCatClient("goog_live").fetch_entitlement("user-1") is not None
-    assert (
-        metric_value("prettycash_revenuecat_requests_total", {"outcome": "http_5xx"})
-        >= 1
-    )
-    assert (
-        metric_value("prettycash_revenuecat_requests_total", {"outcome": "success"})
-        >= 1
-    )
+    assert _outcome_count(metric_value, "http_5xx") - before_5xx == 1
+    assert _outcome_count(metric_value, "success") - before_success == 1
+    assert respx.calls.call_count == 2
 
 
 @respx.mock
 def test_invalid_json_records_invalid_response(metric_value):
+    before = _outcome_count(metric_value, "invalid_response")
     respx.get(URL).mock(return_value=httpx.Response(200, text="not json"))
 
     assert RevenueCatClient("goog_live").fetch_entitlement("user-1") is None
-    assert (
-        metric_value(
-            "prettycash_revenuecat_requests_total", {"outcome": "invalid_response"}
-        )
-        >= 1
-    )
+    assert _outcome_count(metric_value, "invalid_response") - before == 1
 
 
 @respx.mock
 def test_404_records_not_found(metric_value):
+    before = _outcome_count(metric_value, "not_found")
     respx.get(URL).mock(return_value=httpx.Response(404))
 
     assert RevenueCatClient("goog_live").fetch_entitlement("user-1") is not None
-    assert (
-        metric_value("prettycash_revenuecat_requests_total", {"outcome": "not_found"})
-        >= 1
-    )
+    assert _outcome_count(metric_value, "not_found") - before == 1
 
 
 @respx.mock
 def test_401_records_http_4xx(metric_value):
+    before = _outcome_count(metric_value, "http_4xx")
     respx.get(URL).mock(return_value=httpx.Response(401))
 
     assert RevenueCatClient("goog_live").fetch_entitlement("user-1") is None
-    assert (
-        metric_value("prettycash_revenuecat_requests_total", {"outcome": "http_4xx"})
-        >= 1
-    )
+    assert _outcome_count(metric_value, "http_4xx") - before == 1
 
 
 @respx.mock
 def test_empty_entitlement_records_success(metric_value):
+    before = _outcome_count(metric_value, "success")
     respx.get(URL).mock(
         return_value=httpx.Response(201, json={"subscriber": {"entitlements": {}}})
     )
 
     assert RevenueCatClient("goog_live").fetch_entitlement("user-1") is not None
-    assert (
-        metric_value("prettycash_revenuecat_requests_total", {"outcome": "success"})
-        >= 1
-    )
+    assert _outcome_count(metric_value, "success") - before == 1
 
 
 @respx.mock
 def test_timeout_records_transport_error_per_attempt(metric_value):
+    before = _outcome_count(metric_value, "transport_error")
     respx.get(URL).mock(side_effect=httpx.TimeoutException("timeout"))
-    labels = {"outcome": "transport_error"}
-    before = metric_value("prettycash_revenuecat_requests_total", labels) or 0
 
     assert RevenueCatClient("goog_live").fetch_entitlement("user-1") is None
 
     assert respx.calls.call_count == 2
-    assert metric_value("prettycash_revenuecat_requests_total", labels) == before + 2
+    assert _outcome_count(metric_value, "transport_error") - before == 2
 
 
 @respx.mock

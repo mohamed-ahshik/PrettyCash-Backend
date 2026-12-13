@@ -1237,24 +1237,36 @@ git commit -m "feat: add LLM call metrics"
 
 - [ ] **Step 1: Write the failing tests**
 
-Add to `tests/test_revenuecat.py`:
+Add to `tests/test_revenuecat.py`, with a small delta helper so each test is independent of
+process-global counter state:
 
 ```python
+def _outcome_count(metric_value, outcome):
+    return metric_value(
+        "prettycash_revenuecat_requests_total", {"outcome": outcome}
+    ) or 0
+
+
 @respx.mock
 def test_5xx_then_success_records_both_attempts(metric_value):
+    before_5xx = _outcome_count(metric_value, "http_5xx")
+    before_success = _outcome_count(metric_value, "success")
     respx.get(URL).mock(side_effect=[
         httpx.Response(500),
         httpx.Response(200, json=_active_payload()),
     ])
     assert RevenueCatClient("goog_live").fetch_entitlement("user-1") is not None
-    assert metric_value("prettycash_revenuecat_requests_total", {"outcome": "http_5xx"}) >= 1
-    assert metric_value("prettycash_revenuecat_requests_total", {"outcome": "success"}) >= 1
+    assert _outcome_count(metric_value, "http_5xx") - before_5xx == 1
+    assert _outcome_count(metric_value, "success") - before_success == 1
+    assert respx.calls.call_count == 2
+
 
 @respx.mock
 def test_invalid_json_records_invalid_response(metric_value):
+    before = _outcome_count(metric_value, "invalid_response")
     respx.get(URL).mock(return_value=httpx.Response(200, text="not json"))
     assert RevenueCatClient("goog_live").fetch_entitlement("user-1") is None
-    assert metric_value("prettycash_revenuecat_requests_total", {"outcome": "invalid_response"}) >= 1
+    assert _outcome_count(metric_value, "invalid_response") - before == 1
 ```
 
 Add the remaining outcome tests:
@@ -1262,31 +1274,28 @@ Add the remaining outcome tests:
 ```python
 @respx.mock
 def test_404_records_not_found(metric_value):
+    before = _outcome_count(metric_value, "not_found")
     respx.get(URL).mock(return_value=httpx.Response(404))
     assert RevenueCatClient("goog_live").fetch_entitlement("user-1") is not None
-    assert metric_value(
-        "prettycash_revenuecat_requests_total", {"outcome": "not_found"}
-    ) >= 1
+    assert _outcome_count(metric_value, "not_found") - before == 1
 
 
 @respx.mock
 def test_401_records_http_4xx(metric_value):
+    before = _outcome_count(metric_value, "http_4xx")
     respx.get(URL).mock(return_value=httpx.Response(401))
     assert RevenueCatClient("goog_live").fetch_entitlement("user-1") is None
-    assert metric_value(
-        "prettycash_revenuecat_requests_total", {"outcome": "http_4xx"}
-    ) >= 1
+    assert _outcome_count(metric_value, "http_4xx") - before == 1
 
 
 @respx.mock
 def test_empty_entitlement_records_success(metric_value):
+    before = _outcome_count(metric_value, "success")
     respx.get(URL).mock(
         return_value=httpx.Response(201, json={"subscriber": {"entitlements": {}}})
     )
     assert RevenueCatClient("goog_live").fetch_entitlement("user-1") is not None
-    assert metric_value(
-        "prettycash_revenuecat_requests_total", {"outcome": "success"}
-    ) >= 1
+    assert _outcome_count(metric_value, "success") - before == 1
 ```
 
 - [ ] **Step 2: Run the tests to verify they fail**
