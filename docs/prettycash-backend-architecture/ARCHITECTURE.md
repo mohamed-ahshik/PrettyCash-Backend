@@ -782,7 +782,7 @@ they do not have separate spec folders yet.
 | `docs/specs/04-web-content/2026-11-15-privacy-policy-page-design.md` | Spec | In progress | Public `GET /privacy` HTML page and plain-text `GET /` placeholder |
 | `docs/specs/04-web-content/2026-12-12-public-account-deletion-page-design.md` | Spec | In progress | Public `GET /delete-account`, real magic-link email, feature-flagged `delete-now` |
 | `docs/specs/05-subscriptions/2026-12-12-revenuecat-entitlement-sync-design.md` | Spec | Implemented | Lazy RevenueCat entitlement sync and `profiles.pro_synced_at` |
-| `docs/specs/06-observability/2026-12-14-prometheus-metrics-design.md` | Spec | Implemented | Prometheus metrics on internal loopback listeners for the API and both workers |
+| `docs/specs/06-observability/2026-12-14-prometheus-metrics-design.md` | Spec | Implemented | Prometheus metrics on host-loopback-published listeners for the API and both workers |
 | `docs/plans/01-api/2026-09-13-prettycash-backend-receipt-analysis.md` | Plan | Implemented | Initial API + Gemini extraction |
 | `docs/plans/01-api/2026-10-24-receipt-analysis-idempotency.md` | Plan | Implemented | `Idempotency-Key`, `request_id`, duplicate-job reuse |
 | `docs/plans/03-queues-and-workers/2026-09-13-prettycash-backend-redis-queue.md` | Plan | Implemented | Async queue + Supabase job store |

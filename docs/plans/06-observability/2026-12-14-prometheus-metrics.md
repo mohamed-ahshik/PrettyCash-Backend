@@ -19,7 +19,7 @@ coverage).
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Goal:** Instrument the API, classifier, and extractor with `prometheus-client`, expose each process on a loopback-bound metrics port for the existing Pi Prometheus, and keep the public API unchanged.
+**Goal:** Instrument the API, classifier, and extractor with `prometheus-client`, expose each process on a host-loopback-published metrics port for the existing Pi Prometheus, and keep the public API unchanged.
 
 **Architecture:** A new `app/core/metrics.py` owns all metric objects and primitive record helpers. `app/api/middleware.py` records HTTP requests with full route templates. `app/main.py` starts the API listener in lifespan, binds a dedicated Redis queue-depth provider, and the workers start their own listeners. Compose publishes `127.0.0.1:9270-9272`; Cloudflare never routes them.
 

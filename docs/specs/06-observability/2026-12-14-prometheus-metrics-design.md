@@ -52,9 +52,9 @@ Read `docs/prettycash-backend-architecture/ARCHITECTURE.md` before implementatio
 - **New runtime dependency:** `prometheus-client`. No new container: the host already runs
   Prometheus and `node_exporter`.
 - **New listeners:** one internal HTTP metrics port per process (`9270` API, `9271`
-  classifier, `9272` extractor). `9100` is avoided because `node_exporter` owns it; `9200` is
-  avoided because it is Elasticsearch's default. Compose publishes each port on the Pi
-  loopback only.
+  classifier, `9272` `worker` (extractor)). `9100` is avoided because `node_exporter` owns it;
+  `9200` is avoided because it is Elasticsearch's default. Compose publishes each port on the
+  host loopback only; the in-container listener binds `0.0.0.0` via `METRICS_ADDR`.
 - **New config:** `METRICS_PORT` (`int`, default `0` = disabled, validated `0..65535`) and
   `METRICS_ADDR` (default `127.0.0.1`). Compose sets `METRICS_ADDR=0.0.0.0` inside the
   containers and hardcodes one port per service.
@@ -63,10 +63,10 @@ Read `docs/prettycash-backend-architecture/ARCHITECTURE.md` before implementatio
   `queue_entered_at` is refreshed by every queue producer (per-stage wait). Old messages
   without either field are accepted and simply do not produce those latency samples. No
   status or API contract change.
-- **Current behavior vs target:** today the only application-level observability is PostHog
-  `$ai_generation` events (disabled by default) and logs. The target is Prometheus-visible
-  API, queue, job, LLM, external-call, worker-liveness, and process metrics from all three
-  backend processes.
+- **Current behavior vs target (approval-time context):** before implementation, the only
+  application-level observability was PostHog `$ai_generation` events (disabled by default) and
+  logs. The implemented target is Prometheus-visible API, queue, job, LLM, external-call,
+  worker-liveness, and process metrics from all three backend processes.
 - **Boundary preserved:** metric definitions and primitive recording live in
   `app/core/metrics.py`; queue keys and Redis clients stay in `app/main.py`/workers, which pass
   primitives or callbacks into core. No business logic moves into the metrics module and
