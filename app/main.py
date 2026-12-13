@@ -1,4 +1,5 @@
 import logging
+from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
@@ -8,13 +9,25 @@ from fastapi.staticfiles import StaticFiles
 from redis import Redis
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
+from app.api.middleware import MetricsMiddleware, RouteTemplateResolver
 from app.api.pages import DELETE_ACCOUNT_ASSETS
 from app.api.pages import router as pages_router
 from app.api.v1.router import api_router
 from app.core.config import Settings, get_settings
 from app.core.errors import AppError, ErrorCode, InternalError
 from app.core.logging import configure_logging
-from app.queue.redis import CLASSIFY_QUEUE, RedisQueue
+from app.core.metrics import (
+    API_ERRORS_TOTAL,
+    SERVICE_API,
+    UNHANDLED_ERRORS_TOTAL,
+    VALIDATION_FAILURES_TOTAL,
+    bind_queue_depth,
+    package_version,
+    safe_record,
+    set_build_info,
+    start_metrics_server,
+)
+from app.queue.redis import CLASSIFY_QUEUE, EXTRACT_QUEUE, RedisQueue
 from app.services.quota import QuotaService
 from app.services.ratelimit import RedisRateLimiter
 from app.services.revenuecat import RevenueCatClient
@@ -36,7 +49,34 @@ def create_app(
     supabase_client = create_client(settings.supabase_url, settings.supabase_service_role_key)
     job_store = job_store or SupabaseJobStore(supabase_client)
 
-    app = FastAPI(title="PrettyCash Backend", version="0.1.0")
+    @asynccontextmanager
+    async def lifespan(app: FastAPI):
+        server = start_metrics_server(settings.metrics_port, settings.metrics_addr)
+        app.state.metrics_server = server
+        queue_depth_redis = Redis.from_url(
+            settings.redis_url,
+            decode_responses=True,
+            socket_connect_timeout=1.0,
+            socket_timeout=1.0,
+        )
+
+        def queue_depth() -> dict[str, int]:
+            return {
+                "classify": queue_depth_redis.llen(CLASSIFY_QUEUE),
+                "extract": queue_depth_redis.llen(EXTRACT_QUEUE),
+            }
+
+        bind_queue_depth(queue_depth)
+        try:
+            yield
+        finally:
+            if server is not None:
+                server.shutdown()
+            bind_queue_depth(None)
+            queue_depth_redis.close()
+
+    app = FastAPI(title="PrettyCash Backend", version="0.1.0", lifespan=lifespan)
+    set_build_info(SERVICE_API, package_version(), settings.environment)
 
     app.add_middleware(
         CORSMiddleware,
@@ -72,9 +112,11 @@ def create_app(
         StaticFiles(directory=DELETE_ACCOUNT_ASSETS),
         name="delete-account-assets",
     )
+    app.add_middleware(MetricsMiddleware, resolver=RouteTemplateResolver(app))
 
     @app.exception_handler(AppError)
     async def app_error_handler(request: Request, exc: AppError) -> JSONResponse:
+        safe_record(lambda: API_ERRORS_TOTAL.labels(code=exc.code.value).inc())
         message = exc.default_message if exc.code == ErrorCode.INTERNAL else exc.message
         return JSONResponse(
             status_code=exc.status_code,
@@ -85,6 +127,7 @@ def create_app(
     async def request_validation_error_handler(
         request: Request, exc: RequestValidationError
     ) -> JSONResponse:
+        safe_record(lambda: VALIDATION_FAILURES_TOTAL.inc())
         return JSONResponse(
             status_code=422,
             content={
@@ -104,6 +147,7 @@ def create_app(
 
     @app.exception_handler(Exception)
     async def unhandled_error_handler(request: Request, exc: Exception) -> JSONResponse:
+        safe_record(lambda: UNHANDLED_ERRORS_TOTAL.inc())
         logging.getLogger(__name__).exception("Unhandled error", exc_info=exc)
         internal = InternalError()
         return JSONResponse(

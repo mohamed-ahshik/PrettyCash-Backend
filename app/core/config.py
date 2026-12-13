@@ -26,6 +26,8 @@ class Settings(BaseSettings):
     posthog_project_api_key: str = ""
     posthog_host: str = "https://us.i.posthog.com"
     environment: str = "development"
+    metrics_port: int = Field(default=0, ge=0, le=65535)
+    metrics_addr: str = "127.0.0.1"
     rate_limit_per_minute: int = 30
     max_image_bytes: int = 10 * 1024 * 1024
     max_image_dimension: int = 1600

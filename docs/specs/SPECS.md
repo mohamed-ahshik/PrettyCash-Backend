@@ -26,6 +26,7 @@ note and from the section MOC below.
 - `04-web-content/` — [[WEB-CONTENT]] — public, non-API pages served by the backend.
 - `05-subscriptions/` — [[SUBSCRIPTIONS]] — RevenueCat entitlement source, webhook, and lazy
   entitlement sync.
+- `06-observability/` — [[OBSERVABILITY]] — Prometheus metrics and operational visibility.
 
 ## Related
 

@@ -10,6 +10,8 @@ class Job:
     auto_categorize: bool = False
     categories: list[dict[str, str]] = field(default_factory=list)
     user_id: str | None = None
+    enqueued_at: float | None = None
+    queue_entered_at: float | None = None
 
 
 class TaskQueue(Protocol):

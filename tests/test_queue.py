@@ -63,3 +63,31 @@ def test_redis_queue_uses_custom_key():
     assert r.llen("custom:queue") == 1
     assert r.llen("receipt:queue") == 0
     assert q.dequeue() == job
+
+
+def test_redis_queue_roundtrips_timestamps():
+    r = fakeredis.FakeRedis(decode_responses=True)
+    q = RedisQueue(r)
+    job = Job(
+        job_id="abc",
+        image_base64="aGk=",
+        mime_type="image/jpeg",
+        enqueued_at=1234.5,
+        queue_entered_at=1235.5,
+    )
+    q.enqueue(job)
+    dequeued = q.dequeue()
+    assert dequeued.enqueued_at == 1234.5
+    assert dequeued.queue_entered_at is not None
+    assert dequeued.queue_entered_at >= 1235.5
+
+
+def test_redis_queue_accepts_legacy_payload_without_timestamps():
+    r = fakeredis.FakeRedis(decode_responses=True)
+    r.lpush(
+        "receipt:queue",
+        '{"job_id": "old", "image_base64": "aGk=", "mime_type": "image/jpeg"}',
+    )
+    job = RedisQueue(r).dequeue()
+    assert job.enqueued_at is None
+    assert job.queue_entered_at is None

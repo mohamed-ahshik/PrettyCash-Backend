@@ -182,3 +182,84 @@ def test_get_returns_row_or_none():
     assert store.get("abc") == {"id": "abc", "status": "completed"}
     client.next_data = []
     assert store.get("abc") is None
+
+
+def test_create_existing_request_id_counts_lookup_not_insert(metric_value):
+    insert_labels = {"operation": "jobs.create", "outcome": "success"}
+    lookup_labels = {"operation": "jobs.find_by_request_id", "outcome": "success"}
+    insert_before = (
+        metric_value("prettycash_supabase_operations_total", insert_labels) or 0
+    )
+    lookup_before = (
+        metric_value("prettycash_supabase_operations_total", lookup_labels) or 0
+    )
+
+    client = FakeSupabaseClient()
+    client.next_data = [{"id": "existing"}]
+    result = SupabaseJobStore(client).create("request-1")
+
+    assert result.created is False
+    assert (
+        metric_value("prettycash_supabase_operations_total", lookup_labels)
+        == lookup_before + 1
+    )
+    assert (
+        metric_value("prettycash_supabase_operations_total", insert_labels)
+        == insert_before
+    )
+
+
+def test_store_operations_record_expected_operation_names(metric_value):
+    operations = (
+        "jobs.mark_processing",
+        "jobs.record_classification",
+        "jobs.reject",
+        "jobs.complete",
+        "jobs.fail",
+        "jobs.get",
+    )
+    labels = {
+        operation: {"operation": operation, "outcome": "success"}
+        for operation in operations
+    }
+    before = {
+        operation: metric_value("prettycash_supabase_operations_total", label) or 0
+        for operation, label in labels.items()
+    }
+
+    client = FakeSupabaseClient()
+    client.next_data = [{"id": "abc"}]
+    store = SupabaseJobStore(client)
+    store.mark_processing("abc")
+    store.record_classification("abc", 0.5, "model")
+    store.reject("abc", "CODE", "message")
+    store.complete("abc", {"merchant": "X"})
+    store.fail("abc", "CODE", "message")
+    store.get("abc")
+
+    for operation, label in labels.items():
+        assert (
+            metric_value("prettycash_supabase_operations_total", label)
+            == before[operation] + 1
+        )
+
+
+def test_create_conflict_is_not_an_error(metric_value):
+    before = metric_value(
+        "prettycash_supabase_operations_total",
+        {"operation": "jobs.create", "outcome": "error"},
+    ) or 0
+    store = SupabaseJobStore(UniqueViolationClient())
+    result = store.create(request_id="idem")
+    assert result.created is False
+    assert metric_value(
+        "prettycash_supabase_operations_total",
+        {"operation": "jobs.create", "outcome": "conflict"},
+    ) >= 1
+    assert (
+        metric_value(
+            "prettycash_supabase_operations_total",
+            {"operation": "jobs.create", "outcome": "error"},
+        )
+        or 0
+    ) == before

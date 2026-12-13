@@ -12,8 +12,9 @@ from app.services.quota import Entitlement
 
 
 class FakeTable:
-    def __init__(self):
+    def __init__(self, data=None):
         self.updated = None
+        self.data = [] if data is None else data
 
     def update(self, patch):
         self.updated = patch
@@ -24,12 +25,12 @@ class FakeTable:
         return self
 
     def execute(self):
-        return SimpleNamespace(data=[])
+        return SimpleNamespace(data=self.data)
 
 
 class FakeSupabase:
-    def __init__(self):
-        self.table_obj = FakeTable()
+    def __init__(self, data=None):
+        self.table_obj = FakeTable(data)
 
     def table(self, name):
         assert name == "profiles"
@@ -206,3 +207,111 @@ async def test_revenuecat_webhook_stores_expiration_timestamp():
         "pro_expires_at": datetime.fromtimestamp(expiration_ms / 1000, tz=UTC).isoformat(),
         "pro_source": "revenuecat",
     }
+
+
+async def test_webhook_applied_records_applied(metric_value):
+    supabase = FakeSupabase(data=[{"user_id": "test-user"}])
+    async with await _client(_settings(), supabase) as client:
+        response = await _post_webhook(client, "RENEWAL")
+    assert response.status_code == 204
+    assert metric_value(
+        "prettycash_revenuecat_webhook_events_total",
+        {"type": "RENEWAL", "outcome": "applied"},
+    ) >= 1
+
+
+async def test_webhook_no_profile_records_no_profile(metric_value):
+    async with await _client(_settings(), FakeSupabase()) as client:
+        response = await _post_webhook(client, "RENEWAL")
+    assert response.status_code == 204
+    assert metric_value(
+        "prettycash_revenuecat_webhook_events_total",
+        {"type": "RENEWAL", "outcome": "no_profile"},
+    ) >= 1
+
+
+async def test_webhook_unauthorized_records_type_none(metric_value):
+    async with await _client(_settings(), FakeSupabase()) as client:
+        response = await client.post(
+            "/api/v1/billing/revenuecat/webhook", json={"event": {}}
+        )
+    assert response.status_code == 401
+    assert metric_value(
+        "prettycash_revenuecat_webhook_events_total",
+        {"type": "none", "outcome": "unauthorized"},
+    ) >= 1
+
+
+async def test_webhook_invalid_json_records_invalid(metric_value):
+    async with await _client(_settings(), FakeSupabase()) as client:
+        with pytest.raises(ValueError):
+            await client.post(
+                "/api/v1/billing/revenuecat/webhook",
+                content=b"not json",
+                headers={"Authorization": "Bearer secret"},
+            )
+    assert metric_value(
+        "prettycash_revenuecat_webhook_events_total",
+        {"type": "none", "outcome": "invalid"},
+    ) >= 1
+
+
+async def test_webhook_unknown_type_records_ignored(metric_value):
+    async with await _client(_settings(), FakeSupabase()) as client:
+        response = await _post_webhook(client, "BILLING_ISSUE")
+    assert response.status_code == 204
+    assert metric_value(
+        "prettycash_revenuecat_webhook_events_total",
+        {"type": "other", "outcome": "ignored"},
+    ) >= 1
+
+
+async def test_webhook_missing_user_records_ignored(metric_value):
+    async with await _client(_settings(), FakeSupabase()) as client:
+        response = await client.post(
+            "/api/v1/billing/revenuecat/webhook",
+            headers={"Authorization": "Bearer secret"},
+            json={"event": {"type": "RENEWAL"}},
+        )
+    assert response.status_code == 204
+    assert metric_value(
+        "prettycash_revenuecat_webhook_events_total",
+        {"type": "RENEWAL", "outcome": "ignored"},
+    ) >= 1
+
+
+async def test_webhook_unhashable_type_without_user_is_ignored(metric_value):
+    labels = {"type": "other", "outcome": "ignored"}
+    before = metric_value("prettycash_revenuecat_webhook_events_total", labels) or 0
+    async with await _client(_settings(), FakeSupabase()) as client:
+        response = await client.post(
+            "/api/v1/billing/revenuecat/webhook",
+            headers={"Authorization": "Bearer secret"},
+            json={"event": {"type": [], "app_user_id": None}},
+        )
+    assert response.status_code == 204
+    assert (
+        metric_value("prettycash_revenuecat_webhook_events_total", labels)
+        == before + 1
+    )
+
+
+class FailingTable(FakeTable):
+    def execute(self):
+        raise RuntimeError("db down")
+
+
+class FailingSupabase(FakeSupabase):
+    def __init__(self):
+        super().__init__()
+        self.table_obj = FailingTable()
+
+
+async def test_webhook_update_error_records_error(metric_value):
+    async with await _client(_settings(), FailingSupabase()) as client:
+        with pytest.raises(RuntimeError):
+            await _post_webhook(client, "RENEWAL")
+    assert metric_value(
+        "prettycash_revenuecat_webhook_events_total",
+        {"type": "RENEWAL", "outcome": "error"},
+    ) >= 1

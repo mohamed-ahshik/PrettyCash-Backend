@@ -1,10 +1,13 @@
+import threading
+import time
+
 import pytest
 
 from app.queue.base import Job
 from app.queue.sync import SyncQueue
 from app.services.analytics import LLMCallRecord
 from app.services.jev import ClassificationResult, ClassifierUnavailable
-from app.workers.classifier import NOT_A_RECEIPT_MESSAGE, process_job
+from app.workers.classifier import NOT_A_RECEIPT_MESSAGE, process_job, run_worker
 
 
 class FakeClassifier:
@@ -252,3 +255,235 @@ def test_reject_failure_does_not_forward_to_gemini():
     assert result is False
     assert extract.size() == 0
     assert store.get("job-1")["status"] == "processing"
+
+
+def test_classifier_records_decision_and_noul(job_store, metric_value):
+    process_job(_job(), FakeClassifier(noul=0.9), SyncQueue(), job_store, threshold=0.3)
+    assert (
+        metric_value("prettycash_classifier_decisions_total", {"decision": "accept"}) >= 1
+    )
+    assert metric_value("prettycash_classifier_noul_count", {}) >= 1
+
+
+def test_classifier_forward_failure_records_enqueue_error(job_store, metric_value):
+    process_job(
+        _job(), FakeClassifier(noul=0.9), FailingQueue(), job_store, threshold=0.3
+    )
+    assert metric_value("prettycash_enqueue_errors_total", {"queue": "extract"}) >= 1
+    assert (
+        metric_value(
+            "prettycash_jobs_total", {"stage": "classifier", "outcome": "failed"}
+        )
+        >= 1
+    )
+    assert (
+        metric_value(
+            "prettycash_job_failures_total", {"stage": "classifier", "code": "INTERNAL"}
+        )
+        >= 1
+    )
+
+
+def test_classifier_reject_records_outcome_and_e2e(job_store, metric_value):
+    job = Job(
+        job_id="job-1",
+        image_base64="aGk=",
+        mime_type="image/jpeg",
+        enqueued_at=time.time() - 2,
+        queue_entered_at=time.time() - 1,
+    )
+    assert process_job(job, FakeClassifier(noul=0.1), SyncQueue(), job_store, 0.3) is False
+    assert (
+        metric_value("prettycash_classifier_decisions_total", {"decision": "reject"}) >= 1
+    )
+    assert (
+        metric_value(
+            "prettycash_jobs_total", {"stage": "classifier", "outcome": "rejected"}
+        )
+        >= 1
+    )
+    assert (
+        metric_value(
+            "prettycash_job_e2e_seconds_count",
+            {"stage": "classifier", "outcome": "rejected"},
+        )
+        >= 1
+    )
+    assert (
+        metric_value("prettycash_job_queue_wait_seconds_count", {"stage": "classifier"})
+        >= 1
+    )
+
+
+def test_classifier_forward_success_records_forwarded_without_e2e(job_store, metric_value):
+    job = Job(
+        job_id="job-1",
+        image_base64="aGk=",
+        mime_type="image/jpeg",
+        enqueued_at=time.time() - 2,
+    )
+    labels = {"stage": "classifier", "outcome": "forwarded"}
+    before = metric_value("prettycash_job_e2e_seconds_count", labels) or 0
+    assert process_job(job, FakeClassifier(noul=0.9), SyncQueue(), job_store, 0.3) is True
+    assert metric_value("prettycash_jobs_total", labels) >= 1
+    assert (metric_value("prettycash_job_e2e_seconds_count", labels) or 0) == before
+
+
+def test_classifier_fallback_records_reason(job_store, metric_value):
+    process_job(
+        _job(),
+        FakeClassifier(error=ClassifierUnavailable("Jev request failed")),
+        SyncQueue(),
+        job_store,
+        threshold=0.3,
+    )
+    assert (
+        metric_value(
+            "prettycash_classifier_fallbacks_total", {"reason": "Jev request failed"}
+        )
+        >= 1
+    )
+    assert (
+        metric_value("prettycash_jobs_total", {"stage": "classifier", "outcome": "forwarded"})
+        >= 1
+    )
+
+
+def test_classifier_reject_write_failure_records_write_failed(metric_value):
+    result = process_job(
+        _job(), FakeClassifier(noul=0.1), SyncQueue(), FailingRejectStore(), threshold=0.3
+    )
+    assert result is False
+    assert (
+        metric_value(
+            "prettycash_jobs_total", {"stage": "classifier", "outcome": "write_failed"}
+        )
+        >= 1
+    )
+
+
+class FailingFailStore(RecordingStore):
+    def fail(self, job_id: str, code: str, message: str) -> None:
+        raise RuntimeError("db down")
+
+
+def test_classifier_forward_failure_write_failure_is_terminal(metric_value):
+    job = Job(
+        job_id="job-1",
+        image_base64="aGk=",
+        mime_type="image/jpeg",
+        enqueued_at=time.time() - 2,
+    )
+    with pytest.raises(RuntimeError, match="db down"):
+        process_job(
+            job,
+            FakeClassifier(noul=0.9),
+            FailingQueue(),
+            FailingFailStore(),
+            threshold=0.3,
+        )
+    assert (
+        metric_value(
+            "prettycash_jobs_total", {"stage": "classifier", "outcome": "write_failed"}
+        )
+        >= 1
+    )
+    assert (
+        metric_value(
+            "prettycash_job_e2e_seconds_count",
+            {"stage": "classifier", "outcome": "write_failed"},
+        )
+        >= 1
+    )
+
+
+class FailingStartStore(RecordingStore):
+    def mark_processing(self, job_id: str) -> bool:
+        raise RuntimeError("db down")
+
+
+def test_classifier_start_failure_is_visible(metric_value):
+    with pytest.raises(RuntimeError):
+        process_job(_job(), FakeClassifier(noul=0.9), SyncQueue(), FailingStartStore(), 0.3)
+    assert (
+        metric_value(
+            "prettycash_jobs_total", {"stage": "classifier", "outcome": "start_failed"}
+        )
+        >= 1
+    )
+
+
+def test_classifier_records_skipped_deleted(metric_value):
+    assert (
+        process_job(
+            _job(), FakeClassifier(noul=0.9), SyncQueue(), MissingJobStore(), threshold=0.3
+        )
+        is False
+    )
+    assert (
+        metric_value(
+            "prettycash_jobs_total", {"stage": "classifier", "outcome": "skipped_deleted"}
+        )
+        >= 1
+    )
+
+
+class StoppingQueue(SyncQueue):
+    def __init__(self, event):
+        super().__init__()
+        self.event = event
+
+    def dequeue(self):
+        self.event.set()
+        return None
+
+
+def test_classifier_worker_heartbeat_updates_on_empty_poll(job_store, metric_value):
+    event = threading.Event()
+    run_worker(
+        StoppingQueue(event),
+        SyncQueue(),
+        FakeClassifier(),
+        job_store,
+        threshold=0.3,
+        stop_event=event,
+        poll_interval=0,
+    )
+    assert (
+        metric_value(
+            "prettycash_worker_last_activity_timestamp_seconds", {"stage": "classifier"}
+        )
+        > 0
+    )
+
+
+class FailingDequeueQueue(SyncQueue):
+    def __init__(self, event):
+        super().__init__()
+        self.event = event
+
+    def dequeue(self):
+        self.event.set()
+        raise RuntimeError("redis down")
+
+
+def test_classifier_worker_records_dequeue_errors(job_store, metric_value):
+    event = threading.Event()
+    labels = {"stage": "classifier"}
+    before = metric_value("prettycash_dequeue_errors_total", labels) or 0
+    run_worker(
+        FailingDequeueQueue(event),
+        SyncQueue(),
+        FakeClassifier(),
+        job_store,
+        threshold=0.3,
+        stop_event=event,
+        poll_interval=0,
+    )
+    assert metric_value("prettycash_dequeue_errors_total", labels) == before + 1
+    assert (
+        metric_value(
+            "prettycash_worker_last_activity_timestamp_seconds", {"stage": "classifier"}
+        )
+        > 0
+    )

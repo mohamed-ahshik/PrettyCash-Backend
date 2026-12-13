@@ -104,7 +104,7 @@ uv run pytest
 uv run ruff check .
 ```
 
-- Docker/Compose changes require `docker compose -f docker/compose.yaml config -q` and a rebuild.
+- Docker/Compose changes require `docker compose -f docker-compose.yaml config -q` and a rebuild.
 - Manual live tests must be documented in the spec/plan and must not be represented as automated
   coverage.
 
@@ -139,6 +139,8 @@ or documentation.
   - `02-ai-providers`
   - `03-queues-and-workers`
   - `04-web-content`
+  - `05-subscriptions`
+  - `06-observability`
 - Do not create a folder for a section with no documents. Add the folder when the first document
   for that section is created, using the next ordinal.
 - Renumbering a section folder is an architecture change: update the architecture map, both MOCs,
@@ -216,6 +218,7 @@ A task is not complete until all applicable boxes are checked:
 - Read first: `docs/prettycash-backend-architecture/ARCHITECTURE.md`.
 - Specs: `docs/specs/<NN-section>/` (MOC: [[SPECS]]).
 - Plans: `docs/plans/<NN-section>/` (MOC: [[PLANS]]).
-- Sections: [[API]], [[AI-PROVIDERS]], [[QUEUES-AND-WORKERS]], [[WEB-CONTENT]].
+- Sections: [[API]], [[AI-PROVIDERS]], [[QUEUES-AND-WORKERS]], [[WEB-CONTENT]],
+  [[SUBSCRIPTIONS]], [[OBSERVABILITY]].
 - Update after implementation: `ARCHITECTURE.md` change log and current-state sections.
 - Run: `uv run pytest`, `uv run ruff check .`.

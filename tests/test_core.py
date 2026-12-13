@@ -1,3 +1,5 @@
+import pytest
+
 from app.core.config import Settings
 from app.core.errors import (
     AppError,
@@ -38,6 +40,32 @@ def test_settings_defaults():
     assert s.posthog_project_api_key == ""
     assert s.posthog_host == "https://us.i.posthog.com"
     assert s.environment == "development"
+
+
+def test_metrics_settings_defaults():
+    s = Settings(
+        _env_file=None,
+        gemini_api_key="g",
+        vision_api_key="v",
+        redis_url="redis://localhost:6379/0",
+        supabase_url="https://example.supabase.co",
+        supabase_service_role_key="key",
+    )
+    assert s.metrics_port == 0
+    assert s.metrics_addr == "127.0.0.1"
+
+
+def test_metrics_port_is_validated():
+    with pytest.raises(ValueError):
+        Settings(
+            _env_file=None,
+            gemini_api_key="g",
+            vision_api_key="v",
+            redis_url="redis://localhost:6379/0",
+            supabase_url="https://example.supabase.co",
+            supabase_service_role_key="key",
+            metrics_port=65536,
+        )
 
 
 def test_app_error_carries_status_and_code():

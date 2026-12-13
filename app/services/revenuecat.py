@@ -13,6 +13,11 @@ from datetime import UTC, datetime
 
 import httpx
 
+from app.core.metrics import (
+    REVENUECAT_REQUEST_DURATION_SECONDS,
+    REVENUECAT_REQUESTS_TOTAL,
+)
+
 logger = logging.getLogger(__name__)
 
 API_HOST = "https://api.revenuecat.com"
@@ -99,22 +104,38 @@ class RevenueCatClient:
             "X-Platform": "android",
         }
 
+        def _observe(outcome: str, started: float) -> None:
+            """Record one HTTP attempt. Metric failures never affect the call."""
+            try:
+                REVENUECAT_REQUESTS_TOTAL.labels(outcome=outcome).inc()
+                REVENUECAT_REQUEST_DURATION_SECONDS.labels(outcome=outcome).observe(
+                    time.perf_counter() - started
+                )
+            except Exception:
+                logger.warning(
+                    "Failed to record RevenueCat metrics; continuing", exc_info=True
+                )
+
         with httpx.Client(timeout=self._attempt_timeout) as client:
             for attempt in range(ATTEMPTS):
+                started = time.perf_counter()
                 try:
                     response = client.get(url, headers=headers)
                 except httpx.HTTPError as exc:
                     logger.warning("RevenueCat request failed: %s", type(exc).__name__)
+                    _observe("transport_error", started)
                     if attempt + 1 < ATTEMPTS:
                         time.sleep(BACKOFF_SECONDS)
                         continue
                     return None
 
                 if response.status_code == 404:
+                    _observe("not_found", started)
                     return RevenueCatEntitlement(False, None, False)
 
                 if 500 <= response.status_code < 600:
                     logger.warning("RevenueCat returned %s", response.status_code)
+                    _observe("http_5xx", started)
                     if attempt + 1 < ATTEMPTS:
                         time.sleep(BACKOFF_SECONDS)
                         continue
@@ -122,31 +143,41 @@ class RevenueCatClient:
 
                 if response.status_code >= 400:
                     logger.warning("RevenueCat returned %s", response.status_code)
+                    _observe("http_4xx", started)
                     return None
 
                 try:
                     payload = response.json()
                 except ValueError:
+                    _observe("invalid_response", started)
                     return None
 
                 if not isinstance(payload, dict):
+                    _observe("invalid_response", started)
                     return None
                 subscriber = payload.get("subscriber")
                 if subscriber is None:
+                    _observe("success", started)
                     return RevenueCatEntitlement(False, None, False)
                 if not isinstance(subscriber, dict):
+                    _observe("invalid_response", started)
                     return None
                 entitlements = subscriber.get("entitlements")
                 if entitlements is None:
+                    _observe("success", started)
                     return RevenueCatEntitlement(False, None, False)
                 if not isinstance(entitlements, dict):
+                    _observe("invalid_response", started)
                     return None
                 entitlement = entitlements.get(ENTITLEMENT_ID)
                 if entitlement is None:
+                    _observe("success", started)
                     return RevenueCatEntitlement(False, None, False)
                 if not isinstance(entitlement, dict):
+                    _observe("invalid_response", started)
                     return None
 
+                _observe("success", started)
                 expires_at = entitlement.get("expires_date")
                 if not isinstance(expires_at, str):
                     grace = entitlement.get("grace_period_expires_date")

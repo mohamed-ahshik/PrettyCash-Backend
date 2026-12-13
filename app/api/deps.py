@@ -4,6 +4,7 @@ from typing import Any
 from fastapi import Depends, Request
 
 from app.core.errors import UnauthorizedError
+from app.core.metrics import track_supabase
 from app.services.quota import Entitlement
 
 
@@ -19,6 +20,30 @@ def require_api_key(request: Request) -> str:
     return token
 
 
+def _is_auth_rejection(exc: Exception) -> bool:
+    return getattr(exc, "status", None) in (401, 403)
+
+
+def _get_user(client: Any, token: str) -> Any:
+    failure: Exception | None = None
+    user: Any = None
+    with track_supabase("auth.get_user") as operation:
+        try:
+            response = client.auth.get_user(token)
+        except Exception as exc:
+            failure = exc
+            operation.outcome = (
+                "rejected" if _is_auth_rejection(exc) else "error"
+            )
+        else:
+            user = getattr(response, "user", None)
+            if not user:
+                operation.outcome = "rejected"
+    if failure is not None:
+        raise UnauthorizedError("Invalid or expired session") from failure
+    return user
+
+
 def require_user(request: Request) -> Any:
     header = request.headers.get("Authorization")
     if not header or not header.startswith("Bearer "):
@@ -27,11 +52,7 @@ def require_user(request: Request) -> Any:
     client = getattr(request.app.state, "supabase", None)
     if client is None:
         raise UnauthorizedError("Authentication is not configured")
-    try:
-        response = client.auth.get_user(token)
-    except Exception as exc:
-        raise UnauthorizedError("Invalid or expired session") from exc
-    user = getattr(response, "user", None)
+    user = _get_user(client, token)
     if not user:
         raise UnauthorizedError("Invalid or expired session")
     return user
