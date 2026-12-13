@@ -1,8 +1,10 @@
 import logging
 import math
+from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any, Protocol
 
+from app.core import metrics
 from app.core.config import Settings
 
 logger = logging.getLogger(__name__)
@@ -165,6 +167,40 @@ def build_call_record(
         is_error=error is not None,
         error=error,
     )
+
+
+def make_on_llm_call(
+    analytics: Analytics | None,
+    *,
+    job_id: str,
+    span_name: str,
+    user_id: str | None,
+    auto_categorize: bool,
+) -> Callable[[LLMCallRecord], None]:
+    """Build the per-job LLM callback for Prometheus and PostHog."""
+
+    def on_llm_call(record: LLMCallRecord) -> None:
+        metrics.record_llm_call(
+            provider=record.provider,
+            model=record.model,
+            outcome="error" if record.is_error else "success",
+            error=record.error,
+            duration_seconds=record.latency_seconds,
+            input_tokens=record.input_tokens,
+            output_tokens=record.output_tokens,
+            total_tokens=record.total_tokens,
+            cost_usd=record.cost_usd,
+        )
+        if analytics is not None:
+            analytics.capture_generation(
+                record,
+                job_id=job_id,
+                span_name=span_name,
+                user_id=user_id,
+                auto_categorize=auto_categorize,
+            )
+
+    return on_llm_call
 
 
 class PostHogAnalytics:

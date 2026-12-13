@@ -49,12 +49,12 @@ def test_process_job_passes_category_fields(job_store):
 
     process_job(job, analyzer, job_store)
 
-    assert analyzer.kwargs == {
-        "categories": [{"id": "cat-food", "name": "Food", "description": "Groceries"}],
-        "auto_categorize": True,
-        "job_id": "job-1",
-        "on_llm_call": None,
-    }
+    assert analyzer.kwargs["categories"] == [
+        {"id": "cat-food", "name": "Food", "description": "Groceries"}
+    ]
+    assert analyzer.kwargs["auto_categorize"] is True
+    assert analyzer.kwargs["job_id"] == "job-1"
+    assert callable(analyzer.kwargs["on_llm_call"])
 
 
 class FakeAnalytics:
@@ -105,6 +105,53 @@ def test_process_job_emits_extraction_event(job_store):
         "user_id": "user-1",
         "auto_categorize": True,
     }
+
+
+def test_llm_record_feeds_metrics_and_analytics(job_store, metric_value):
+    analytics = FakeAnalytics()
+    job = Job(job_id="job-llm", image_base64="aGk=", mime_type="image/jpeg")
+    process_job(job, EmittingAnalyzer(), job_store, analytics)
+    assert (
+        metric_value(
+            "prettycash_llm_calls_total",
+            {
+                "provider": "google",
+                "model": "gemini/gemini-3.1-flash-lite",
+                "outcome": "success",
+                "error": "none",
+            },
+        )
+        >= 1
+    )
+    assert (
+        metric_value(
+            "prettycash_llm_tokens_total",
+            {
+                "provider": "google",
+                "model": "gemini/gemini-3.1-flash-lite",
+                "kind": "input",
+            },
+        )
+        >= 10
+    )
+    assert len(analytics.calls) == 1
+
+
+def test_llm_record_metrics_without_analytics(job_store, metric_value):
+    job = Job(job_id="job-llm-2", image_base64="aGk=", mime_type="image/jpeg")
+    process_job(job, EmittingAnalyzer(), job_store, None)
+    assert (
+        metric_value(
+            "prettycash_llm_calls_total",
+            {
+                "provider": "google",
+                "model": "gemini/gemini-3.1-flash-lite",
+                "outcome": "success",
+                "error": "none",
+            },
+        )
+        >= 1
+    )
 
 
 def test_process_job_fails_on_error(job_store):

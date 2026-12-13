@@ -16,7 +16,7 @@ from app.core.metrics import (
 )
 from app.queue.base import Job, TaskQueue
 from app.queue.redis import EXTRACT_QUEUE, RedisQueue
-from app.services.analytics import Analytics, PostHogAnalytics
+from app.services.analytics import Analytics, PostHogAnalytics, make_on_llm_call
 from app.services.gemini import GeminiClient
 from app.services.receipt import ReceiptAnalyzer, ReceiptDraft
 from app.store.base import JobStore
@@ -48,16 +48,13 @@ def process_job(
     analytics: Analytics | None = None,
 ) -> ReceiptDraft | None:
     started = time.monotonic()
-    on_llm_call = None
-    if analytics is not None:
-        def on_llm_call(record):
-            analytics.capture_generation(
-                record,
-                job_id=job.job_id,
-                span_name="receipt_extraction",
-                user_id=job.user_id,
-                auto_categorize=job.auto_categorize,
-            )
+    on_llm_call = make_on_llm_call(
+        analytics,
+        job_id=job.job_id,
+        span_name="receipt_extraction",
+        user_id=job.user_id,
+        auto_categorize=job.auto_categorize,
+    )
 
     try:
         marked = job_store.mark_processing(job.job_id)

@@ -16,7 +16,7 @@ from app.core.metrics import (
 )
 from app.queue.base import Job, TaskQueue
 from app.queue.redis import CLASSIFY_QUEUE, EXTRACT_QUEUE, RedisQueue
-from app.services.analytics import Analytics, PostHogAnalytics
+from app.services.analytics import Analytics, PostHogAnalytics, make_on_llm_call
 from app.services.classifier import ReceiptClassifier
 from app.services.jev import ClassifierUnavailable, JevClient
 from app.store.base import JobStore
@@ -130,16 +130,13 @@ def process_job(
 
     record_queue_wait(STAGE, job.queue_entered_at)
 
-    on_llm_call = None
-    if analytics is not None:
-        def on_llm_call(record):
-            analytics.capture_generation(
-                record,
-                job_id=job.job_id,
-                span_name="receipt_classification",
-                user_id=job.user_id,
-                auto_categorize=job.auto_categorize,
-            )
+    on_llm_call = make_on_llm_call(
+        analytics,
+        job_id=job.job_id,
+        span_name="receipt_classification",
+        user_id=job.user_id,
+        auto_categorize=job.auto_categorize,
+    )
 
     try:
         image_bytes = base64.b64decode(job.image_base64)
