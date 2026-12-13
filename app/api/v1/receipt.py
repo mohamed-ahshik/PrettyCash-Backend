@@ -1,4 +1,5 @@
 import base64
+import time
 
 from fastapi import APIRouter, Depends, Header, Request
 from starlette.concurrency import run_in_threadpool
@@ -6,6 +7,11 @@ from starlette.concurrency import run_in_threadpool
 from app.api.deps import require_api_key, require_rate_limit, require_scan_access, require_user
 from app.api.v1.schemas import AnalyzeReceiptAccepted, AnalyzeReceiptRequest, JobStatusResponse
 from app.core.errors import NotFoundError
+from app.core.metrics import (
+    ENQUEUE_ERRORS_TOTAL,
+    IMAGE_PROCESSING_SECONDS,
+    JOB_REQUESTS_TOTAL,
+)
 from app.queue.base import Job
 from app.services.image import decode_and_process
 
@@ -32,20 +38,38 @@ async def analyze_receipt(
     queue = request.app.state.queue
     job_store = request.app.state.job_store
 
-    image_bytes, mime_type = await run_in_threadpool(
-        decode_and_process, payload.image.base64, settings
-    )
-    created = job_store.create(idempotency_key, str(user.id))
-    if created.created:
-        queue.enqueue(
-            Job(
-                job_id=created.job_id,
-                image_base64=base64.b64encode(image_bytes).decode(),
-                mime_type=mime_type,
-                auto_categorize=payload.autoCategorize,
-                categories=[category.model_dump() for category in payload.categories],
-            )
+    started = time.perf_counter()
+    try:
+        image_bytes, mime_type = await run_in_threadpool(
+            decode_and_process, payload.image.base64, settings
         )
+    except Exception:
+        IMAGE_PROCESSING_SECONDS.labels(outcome="error").observe(
+            time.perf_counter() - started
+        )
+        raise
+    IMAGE_PROCESSING_SECONDS.labels(outcome="success").observe(
+        time.perf_counter() - started
+    )
+
+    created = job_store.create(idempotency_key, str(user.id))
+    JOB_REQUESTS_TOTAL.labels(
+        result="created" if created.created else "duplicate"
+    ).inc()
+    if created.created:
+        try:
+            queue.enqueue(
+                Job(
+                    job_id=created.job_id,
+                    image_base64=base64.b64encode(image_bytes).decode(),
+                    mime_type=mime_type,
+                    auto_categorize=payload.autoCategorize,
+                    categories=[category.model_dump() for category in payload.categories],
+                )
+            )
+        except Exception:
+            ENQUEUE_ERRORS_TOTAL.labels(queue="classify").inc()
+            raise
 
     row = job_store.get(created.job_id, str(user.id))
     status = row["status"] if row else "pending"

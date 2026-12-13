@@ -5,6 +5,7 @@ from types import SimpleNamespace
 
 import fakeredis
 import httpx
+import pytest
 from PIL import Image
 
 from app.api.deps import require_scan_access, require_user
@@ -76,7 +77,7 @@ async def test_analyze_receipt_validation_error_uses_contract_shape(client):
     }
 
 
-async def test_analyze_receipt_invalid_image(client):
+async def test_analyze_receipt_invalid_image(client, metric_value):
     response = await client.post(
         "/api/v1/analyze-receipt",
         json={"image": {"base64": "!!!", "mimeType": "image/png"}},
@@ -84,6 +85,9 @@ async def test_analyze_receipt_invalid_image(client):
     )
     assert response.status_code == 400
     assert response.json()["error"]["code"] == "INVALID_IMAGE"
+    assert metric_value(
+        "prettycash_image_processing_seconds_count", {"outcome": "error"}
+    ) >= 1
 
 
 async def test_get_job_not_found(client):
@@ -226,6 +230,30 @@ async def test_analyze_receipt_enqueues_category_fields(job_store):
     payload = json.loads(redis_client.lindex("receipt:classify", 0))
     assert payload["auto_categorize"] is True
     assert payload["categories"] == categories
+
+
+async def test_analyze_records_created_and_duplicate(client, metric_value):
+    headers = {**AUTH, "Idempotency-Key": "metrics-idem"}
+    first = await client.post("/api/v1/analyze-receipt", json=_payload(), headers=headers)
+    second = await client.post("/api/v1/analyze-receipt", json=_payload(), headers=headers)
+    assert first.status_code == 202
+    assert second.status_code == 202
+    assert metric_value("prettycash_job_requests_total", {"result": "created"}) >= 1
+    assert metric_value("prettycash_job_requests_total", {"result": "duplicate"}) >= 1
+
+
+async def test_enqueue_failure_records_error(client, metric_value, monkeypatch):
+    app = client._transport.app
+
+    def boom(job):
+        raise RuntimeError("redis down")
+
+    monkeypatch.setattr(app.state.queue, "enqueue", boom)
+    with pytest.raises(RuntimeError):
+        await client.post("/api/v1/analyze-receipt", json=_payload(), headers=AUTH)
+    assert metric_value(
+        "prettycash_enqueue_errors_total", {"queue": "classify"}
+    ) >= 1
 
 
 async def test_analyze_receipt_is_idempotent_with_key(job_store):
