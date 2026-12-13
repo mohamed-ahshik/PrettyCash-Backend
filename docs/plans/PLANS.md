@@ -24,6 +24,7 @@ same `01-`, `02-`, `03-` order as specs. Execute plans in the order listed in [[
   implementation.
 - `04-web-content/` — [[WEB-CONTENT-PLANS]] — privacy policy page and public web content.
 - `05-subscriptions/` — RevenueCat-only quota and Play trial implementation.
+- `06-observability/` — [[OBSERVABILITY-PLANS]] — Prometheus metrics implementation.
 
 ## Related
 
