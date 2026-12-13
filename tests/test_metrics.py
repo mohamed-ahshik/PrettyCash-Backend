@@ -1,0 +1,239 @@
+import math
+
+import pytest
+from prometheus_client import generate_latest
+
+import app.core.metrics as metrics_module
+from app.core.metrics import (
+    bind_queue_depth,
+    normalize_error,
+    normalize_method,
+    package_version,
+    record_llm_call,
+    set_build_info,
+    start_metrics_server,
+    track_supabase,
+)
+
+
+def test_package_version_is_non_empty():
+    assert package_version()
+
+
+def test_build_info_exports_without_info_suffix():
+    set_build_info("api", "0.1.0", "test")
+    text = generate_latest().decode()
+    assert 'prettycash_build_info{environment="test",service="api",version="0.1.0"} 1.0' in text
+    assert "prettycash_build_info_info" not in text
+
+
+def test_metrics_port_zero_disables_listener():
+    assert start_metrics_server(0, "127.0.0.1") is None
+
+
+def test_start_metrics_server_is_fail_open(monkeypatch, caplog):
+    def explode(port, addr):
+        raise OSError("address already in use")
+
+    monkeypatch.setattr(metrics_module, "start_http_server", explode)
+    with caplog.at_level("ERROR", logger="app.core.metrics"):
+        assert start_metrics_server(9270, "127.0.0.1") is None
+    assert "127.0.0.1" in caplog.text
+    assert "9270" in caplog.text
+
+
+def test_arbitrary_method_is_normalized():
+    assert normalize_method("FOOBAR") == "other"
+    assert normalize_method("get") == "GET"
+    assert normalize_method("delete") == "DELETE"
+
+
+def test_normalize_error_maps_known_and_unknown_values():
+    assert normalize_error(None) == "none"
+    assert normalize_error("provider_unavailable") == "provider_unavailable"
+    assert normalize_error("invalid_response") == "invalid_response"
+    assert normalize_error("invalid_score") == "invalid_score"
+    assert normalize_error("raw provider text") == "other"
+
+
+def test_record_llm_call_records_all_samples(metric_value):
+    call_labels = {
+        "provider": "google",
+        "model": "gemini/test",
+        "outcome": "success",
+        "error": "none",
+    }
+    duration_labels = {"provider": "google", "model": "gemini/test", "outcome": "success"}
+    input_labels = {"provider": "google", "model": "gemini/test", "kind": "input"}
+    output_labels = {"provider": "google", "model": "gemini/test", "kind": "output"}
+    total_labels = {"provider": "google", "model": "gemini/test", "kind": "total"}
+    cost_labels = {"provider": "google", "model": "gemini/test"}
+
+    before = {
+        "calls": metric_value("prettycash_llm_calls_total", call_labels) or 0,
+        "duration": metric_value("prettycash_llm_call_duration_seconds_count", duration_labels)
+        or 0,
+        "input": metric_value("prettycash_llm_tokens_total", input_labels) or 0,
+        "output": metric_value("prettycash_llm_tokens_total", output_labels) or 0,
+        "total": metric_value("prettycash_llm_tokens_total", total_labels) or 0,
+        "cost": metric_value("prettycash_llm_cost_usd_total", cost_labels) or 0,
+    }
+
+    record_llm_call(
+        provider="google",
+        model="gemini/test",
+        outcome="success",
+        error=None,
+        duration_seconds=0.5,
+        input_tokens=10,
+        output_tokens=20,
+        total_tokens=30,
+        cost_usd=0.001,
+    )
+
+    assert metric_value("prettycash_llm_calls_total", call_labels) == before["calls"] + 1
+    assert (
+        metric_value("prettycash_llm_call_duration_seconds_count", duration_labels)
+        == before["duration"] + 1
+    )
+    assert metric_value("prettycash_llm_tokens_total", input_labels) == before["input"] + 10
+    assert metric_value("prettycash_llm_tokens_total", output_labels) == before["output"] + 20
+    assert metric_value("prettycash_llm_tokens_total", total_labels) == before["total"] + 30
+    assert metric_value("prettycash_llm_cost_usd_total", cost_labels) == pytest.approx(
+        before["cost"] + 0.001
+    )
+
+
+def test_record_llm_call_total_only_tokens(metric_value):
+    labels = {"provider": "google", "model": "gemini/test", "kind": "total"}
+    before = metric_value("prettycash_llm_tokens_total", labels) or 0
+    record_llm_call(
+        provider="google",
+        model="gemini/test",
+        outcome="error",
+        error="invalid_response",
+        duration_seconds=1.0,
+        input_tokens=None,
+        output_tokens=None,
+        total_tokens=7,
+        cost_usd=None,
+    )
+    assert metric_value("prettycash_llm_tokens_total", labels) == before + 7
+    assert (
+        metric_value(
+            "prettycash_llm_calls_total",
+            {
+                "provider": "google",
+                "model": "gemini/test",
+                "outcome": "error",
+                "error": "invalid_response",
+            },
+        )
+        >= 1
+    )
+
+
+class _ExplodingMetric:
+    def labels(self, **kwargs):
+        raise RuntimeError("metric registry failure")
+
+
+def test_record_llm_call_never_raises(monkeypatch):
+    monkeypatch.setattr(metrics_module, "LLM_CALLS_TOTAL", _ExplodingMetric())
+    record_llm_call(
+        provider="google",
+        model="gemini/test",
+        outcome="success",
+        error=None,
+        duration_seconds=0.1,
+        input_tokens=None,
+        output_tokens=None,
+        total_tokens=None,
+        cost_usd=None,
+    )
+
+
+def test_track_supabase_records_final_outcome_and_duration(metric_value):
+    count_labels = {"operation": "jobs.create", "outcome": "conflict"}
+    duration_labels = {"operation": "jobs.create", "outcome": "conflict"}
+    before_count = metric_value("prettycash_supabase_operations_total", count_labels) or 0
+    before_duration = (
+        metric_value("prettycash_supabase_operation_duration_seconds_count", duration_labels)
+        or 0
+    )
+
+    with track_supabase("jobs.create") as operation:
+        operation.outcome = "conflict"
+
+    assert (
+        metric_value("prettycash_supabase_operations_total", count_labels) == before_count + 1
+    )
+    assert (
+        metric_value("prettycash_supabase_operation_duration_seconds_count", duration_labels)
+        == before_duration + 1
+    )
+
+
+def test_track_supabase_records_error_and_reraises(metric_value):
+    labels = {"operation": "jobs.create", "outcome": "error"}
+    before = metric_value("prettycash_supabase_operations_total", labels) or 0
+
+    with pytest.raises(RuntimeError):
+        with track_supabase("jobs.create"):
+            raise RuntimeError("database unavailable")
+
+    assert metric_value("prettycash_supabase_operations_total", labels) == before + 1
+
+
+def test_bind_queue_depth_exports_scrape_time_values(metric_value):
+    bind_queue_depth(lambda: {"classify": 3, "extract": 5})
+    try:
+        assert metric_value("prettycash_queue_depth", {"queue": "classify"}) == 3.0
+        assert metric_value("prettycash_queue_depth", {"queue": "extract"}) == 5.0
+        assert metric_value("prettycash_redis_up") == 1.0
+    finally:
+        bind_queue_depth(None)
+
+
+def test_bind_queue_depth_caches_snapshot(metric_value):
+    calls = []
+
+    def provider():
+        calls.append(1)
+        return {"classify": 1, "extract": 2}
+
+    bind_queue_depth(provider)
+    try:
+        assert metric_value("prettycash_queue_depth", {"queue": "classify"}) == 1.0
+        assert metric_value("prettycash_queue_depth", {"queue": "extract"}) == 2.0
+        assert len(calls) == 1
+    finally:
+        bind_queue_depth(None)
+
+
+def test_bind_queue_depth_failure_sets_nan_and_up_zero(metric_value):
+    errors_before = metric_value("prettycash_queue_depth_read_errors_total") or 0
+
+    def broken():
+        raise RuntimeError("redis down")
+
+    bind_queue_depth(broken)
+    try:
+        depth = metric_value("prettycash_queue_depth", {"queue": "classify"})
+        assert depth is not None and math.isnan(depth)
+        assert metric_value("prettycash_redis_up") == 0.0
+    finally:
+        bind_queue_depth(None)
+    assert metric_value("prettycash_queue_depth_read_errors_total") == errors_before + 1
+
+
+def test_bind_queue_depth_none_snapshot_is_a_read_error(metric_value):
+    errors_before = metric_value("prettycash_queue_depth_read_errors_total") or 0
+    bind_queue_depth(lambda: None)
+    try:
+        depth = metric_value("prettycash_queue_depth", {"queue": "classify"})
+        assert depth is not None and math.isnan(depth)
+        assert metric_value("prettycash_redis_up") == 0.0
+    finally:
+        bind_queue_depth(None)
+    assert metric_value("prettycash_queue_depth_read_errors_total") == errors_before + 1

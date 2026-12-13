@@ -53,6 +53,16 @@ class FakeJobStore:
 
 
 @pytest.fixture
+def metric_value():
+    from prometheus_client import REGISTRY
+
+    def value(name: str, labels: dict[str, str] | None = None) -> float | None:
+        return REGISTRY.get_sample_value(name, labels or {})
+
+    return value
+
+
+@pytest.fixture
 def settings() -> Settings:
     return Settings(
         gemini_api_key="test-gemini-key",
